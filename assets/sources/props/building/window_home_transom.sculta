@@ -1,0 +1,62 @@
+# Altbaufenster mit Kämpfer (props/building/window_home_transom.glb)
+# Kaltmiete Basic Asset – Zwei Flügel, darüber ein festes Oberlicht, für die Öffnung 1,00 × 1,20 m
+# in einer 0,20 m dicken Wand. Ohne Scheibe: Die steht schon in der Graubox (y = ±0,01).
+# z = 0 ist die Unterkante der Öffnung, nicht der Boden. Nur die Nasen der Bänke ragen über die
+# Wand hinaus: innen 3 cm, außen 4 cm.
+# Ausrichtung: -Y ist außen (+Z in glTF). Außen und innen sind getrennte Teile, die sich bei
+# y = 0 berühren: Jede Hälfte liegt im Licht ihrer Seite.
+
+w = 1.00
+h = 1.20
+
+# Lichte Öffnungen (x-Mitte, Breite, z0, Höhe): zwei Flügel, darüber das Oberlicht
+def _lights(d, y) = union([
+  box(0.345, d, 0.650, at=(-0.2275, y, 0.435)),
+  box(0.345, d, 0.650, at=( 0.2275, y, 0.435)),
+  box(0.880, d, 0.250, at=(0, y, 1.015)),
+])
+# Flügel: 4,5 cm breiter Rahmen um jede der unteren Öffnungen
+def _sashes(d, y) = union([
+  box(0.435, d, 0.740, at=(-0.2275, y, 0.435)),
+  box(0.435, d, 0.740, at=( 0.2275, y, 0.435)),
+])
+
+# Außen liegen die Flügel 1,5 cm hinter dem Blendrahmen, innen stehen sie 1,5 cm vor.
+frame_out = box(w, 0.040, h, at=(0, -0.020, h/2))
+  | cut(_sashes(0.030, -0.040))
+  | cut(_lights(0.100, -0.020))
+  | mat("window_paint_grey", color=(0.72, 0.70, 0.63), roughness=0.72)
+
+frame_in = box(w, 0.030, h, at=(0, 0.015, h/2))
+  | cut(_sashes(0.100, 0.020))
+  | cut(_lights(0.100, 0.020))
+  | mat("window_paint_cream", color=(0.72, 0.67, 0.55), roughness=0.60)
+
+# Heller als der Blendrahmen: Raumlicht ist flach, nur die Farbe trennt beide.
+sash_in = _sashes(0.045, 0.0225)
+  | cut(_lights(0.100, 0.020))
+  | mat("window_sash_cream", color=(0.88, 0.84, 0.73), roughness=0.56)
+
+# Wetterschenkel, nach außen abfallend: Hier ist der Lack ab.
+def _drip(x) = extrude2d([(-0.043, 0.067), (-0.025, 0.067), (-0.025, 0.099)], x - 0.200, x + 0.200)
+  | rot(90, 0, 90)
+drip_rails = union([_drip(-0.2275), _drip(0.2275)]) | mat("window_wood_bare", color=(0.47, 0.39, 0.30), roughness=0.90)
+
+# Fensterbank innen, mit Nase vor der Wand
+board = extrude2d([
+  (-0.50, 0.030), (0.50, 0.030), (0.50, 0.100), (0.54, 0.100),
+  (0.54, 0.130), (-0.54, 0.130), (-0.54, 0.100), (-0.50, 0.100),
+], 0, 0.026) | mat("window_board_cream", color=(0.80, 0.76, 0.66), roughness=0.60)
+
+# Sims außen, mit Gefälle
+ledge = union([
+  extrude2d([(-0.110, 0), (-0.035, 0), (-0.035, 0.034), (-0.110, 0.018)], -w/2, w/2)
+    | rot(90, 0, 90),
+  box(1.08, 0.040, 0.038, at=(0, -0.120, -0.001)),
+]) | mat("window_ledge_stone", color=(0.58, 0.56, 0.51), roughness=0.90)
+
+# Olive auf dem rechten Flügel. Ein haarfeiner Spalt hält die Quader getrennt, das spart Dreiecke.
+handle = union([
+  box(0.026, 0.010, 0.060, at=(0.0325, 0.049, 0.440)),
+  box(0.014, 0.018, 0.085, at=(0.0325, 0.0635, 0.405)),
+]) | mat("brass_aged", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)

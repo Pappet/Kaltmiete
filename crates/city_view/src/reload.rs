@@ -27,6 +27,7 @@ use crate::glide::Glide;
 use crate::inspect::Inspected;
 use crate::intent_log::OutgoingPose;
 use crate::lapse::Resting;
+use crate::letting::Lettings;
 use crate::light::figure::FigureLight;
 use crate::locks;
 use crate::loose;
@@ -73,6 +74,7 @@ pub fn enter(world: &mut World, content: Content, mut sim: SimWorld, at: (Vec3, 
     renew(world, Drop::default());
     renew(world, Palms::default());
     renew(world, Post::default());
+    renew(world, Lettings::default());
     renew(world, Ride::default());
     renew(world, Desk::default());
     renew(world, Lamps::default());

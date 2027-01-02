@@ -8,7 +8,7 @@ use city_content::Registry;
 use city_core::HouseholdId;
 
 const EIGHT: SimTime = SimTime::at(1, 8, 0);
-/// Haus A, oben: Um acht ist einer im Bad, der andere schon in der Außenwelt.
+/// Haus A, oben, zwei Bewohner.
 const UNIT: &str = "a_flat_6";
 
 fn mini(registry: &Registry) -> SimWorld {
@@ -90,8 +90,15 @@ fn walks_from_the_flat_to_the_tram() {
     let seen = follow(&mut sim);
     assert_moved_out(&mut sim, tenant, &members);
 
-    assert_eq!(seen.keys().collect::<Vec<_>>(), [&id]);
-    let (places, gone) = &seen[&id];
+    assert_eq!(seen.keys().copied().collect::<Vec<_>>(), members);
+    for (places, gone) in seen.values() {
+        check_way(&sim, places);
+        assert!(*gone < frist(&registry));
+    }
+}
+
+/// Der Weg `places` beginnt in [`UNIT`], führt von Ort zu Ort und endet an der Haltestelle.
+fn check_way(sim: &SimWorld, places: &[PlaceId]) {
     let index = sim.world().resource::<PlaceIndex>();
     let units: Vec<_> = places
         .iter()
@@ -105,42 +112,45 @@ fn walks_from_the_flat_to_the_tram() {
         assert!(index.edge_ticks(pair[0], pair[1]).is_some(), "{pair:?}");
     }
     // Mit der Ankunft an der Haltestelle ist er fort; dort sieht man ihn nicht mehr warten.
-    let stop = place(&sim, "tram_stop");
+    let stop = place(sim, "tram_stop");
     let last = *places.last().unwrap();
     assert!(index.edge_ticks(last, stop).is_some(), "{places:?}");
-    assert!(*gone < frist(&registry));
 }
 
-/// Fast alle auf einmal, von überall: Wer im Viertel ist, geht los und kommt lange vor der
-/// Frist an. Wer schon draußen ist, geht nirgends mehr.
+/// Alle auf einmal: Wer im Viertel ist, geht los und kommt lange vor der Frist an. Kam die
+/// Kündigung vorher, gehen alle von zu Hause. Kam sie erst am selben Tag, sind sie überall, und
+/// wer schon draußen ist, geht nirgends mehr.
 #[test]
 fn everybody_reaches_the_tram_in_time() {
     let registry = registry();
-    let mut sim = mini(&registry);
-    evict_all(&mut sim);
-    sim.run_until(EIGHT, true);
-    let index = sim.world().resource::<PlaceIndex>();
-    // Wer an der Haltestelle steht, steigt gleich ein.
-    let stop = place(&sim, "tram_stop");
-    let outside = |entity| {
-        let place = sim.world().get::<Location>(entity).unwrap().place;
-        place == stop || index.meta(place).unwrap().category == PlaceCategory::OutsideWorld
-    };
-    let agents = &sim.world().resource::<AgentIndex>().0;
-    let away = agents.values().filter(|&&e| outside(e)).count();
-    let all = agents.len();
-    assert!(away > 0);
-    sim.step();
-    assert_eq!(sim.agent_count(), 0);
-    assert_eq!(sim.departures().0.len(), all - away);
-    let seen = follow(&mut sim);
-    let longest = seen.values().map(|(_, gone)| *gone - EIGHT).max().unwrap();
-    println!(
-        "längster Weg: {:.1} Spielminuten",
-        longest as f64 / SimTime::TICKS_PER_MINUTE as f64
-    );
-    // Die Frist lässt mindestens doppelt so viel Zeit, wie der längste Weg braucht.
-    assert!(EIGHT + 2 * longest <= frist(&registry), "{longest} Ticks");
+    for (notice, from_home) in [(SimTime::ZERO, true), (SimTime::at(1, 0, 30), false)] {
+        let mut sim = mini(&registry);
+        sim.run_until(notice, true);
+        evict_all(&mut sim);
+        sim.run_until(EIGHT, true);
+        let index = sim.world().resource::<PlaceIndex>();
+        // Wer an der Haltestelle steht, steigt gleich ein.
+        let stop = place(&sim, "tram_stop");
+        let outside = |entity| {
+            let place = sim.world().get::<Location>(entity).unwrap().place;
+            place == stop || index.meta(place).unwrap().category == PlaceCategory::OutsideWorld
+        };
+        let agents = &sim.world().resource::<AgentIndex>().0;
+        let away = agents.values().filter(|&&e| outside(e)).count();
+        let all = agents.len();
+        assert_eq!(away == 0, from_home, "{away} draußen");
+        sim.step();
+        assert_eq!(sim.agent_count(), 0);
+        assert_eq!(sim.departures().0.len(), all - away);
+        let seen = follow(&mut sim);
+        let longest = seen.values().map(|(_, gone)| *gone - EIGHT).max().unwrap();
+        println!(
+            "längster Weg: {:.1} Spielminuten",
+            longest as f64 / SimTime::TICKS_PER_MINUTE as f64
+        );
+        // Die Frist lässt mindestens doppelt so viel Zeit, wie der längste Weg braucht.
+        assert!(EIGHT + 2 * longest <= frist(&registry), "{longest} Ticks");
+    }
 }
 
 /// Ein versperrter Weg hält den Auszug nicht auf: Vertrag und Wohnung sind um 08:00 frei,
@@ -224,11 +234,11 @@ fn tenants_who_gave_notice_walk_too() {
         moves_out_at: EIGHT,
     };
     sim.run_until(EIGHT, true);
-    let id = at_home(&sim, &members);
     sim.step();
     assert_moved_out(&mut sim, tenant, &members);
-    assert_eq!(sim.departures().0.keys().collect::<Vec<_>>(), [&id]);
-    assert!(follow(&mut sim)[&id].1 < frist(&registry));
+    assert!(sim.departures().0.keys().eq(&members));
+    let seen = follow(&mut sim);
+    assert!(seen.values().all(|(_, gone)| *gone < frist(&registry)));
 }
 
 /// Der Weg ändert sonst nichts: Sind alle fort, gleicht die Welt der, in der sie nach

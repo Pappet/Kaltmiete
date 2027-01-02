@@ -63,7 +63,8 @@ beginnt bei 80. Der erste Morgen legt ihn nur an, bewertet wird ab dem zweiten.
 ### Kündigung und Auszug
 
 - Nach **sieben Bewertungen in Folge unter 25** kündigt der Mieter. Sieben Tage später um
-  08:00 zieht er über `rent::move_out` aus, wie bei der Räumung (Notiz 0031).
+  08:00 zieht er über `rent::move_out` aus, wie bei der Räumung (Notiz 0031). *Nachtrag:* An dem
+  Morgen bleibt er zu Hause und arbeitet nicht (Notiz 0080).
 - **Wer zuerst kündigt, gilt.** Nach einer Kündigung des Mieters bleibt das Mahnwesen bei der
   zweiten Mahnung; Miete, Gebühr und Nachzahlung laufen weiter. Steht schon eine Räumung
   an, kündigt der Mieter nicht.

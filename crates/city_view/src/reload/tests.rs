@@ -87,6 +87,7 @@ fn program_with(dir: &Path, figures: FigureSet) -> App {
             .add_plugins((DoorsPlugin, AgentsPlugin, FiguresPlugin, DaylightPlugin))
             .add_plugins((AimPlugin, LocksPlugin, ActPlugin, PostPlugin, LapsePlugin))
             .add_plugins((AutopilotPlugin, TillPlugin, HandsPlugin, GigCratesPlugin))
+            .add_plugins(crate::letting::LettingPlugin)
             .add_plugins((RecapPlugin { auto: true }, MenuPlugin, MenuHudPlugin))
             .add_plugins((SessionPlugin, LuggagePlugin, LoosePlugin, TramPlugin))
             .add_plugins(CarryPlugin)
@@ -576,7 +577,7 @@ fn ansicht_zeigt_den_stand() {
 /// der neue Zustand in [`enter`] und in die erste Liste, oder mit Grund in die zweite.
 #[test]
 fn jede_ressource_ist_eingeordnet() {
-    const RENEWED: [&str; 34] = [
+    const RENEWED: [&str; 35] = [
         "Aim",
         "AimedObject",
         "Aside",
@@ -595,6 +596,7 @@ fn jede_ressource_ist_eingeordnet() {
         "Inspected",
         "Lamps",
         "Leaving",
+        "Lettings",
         "Lit",
         "Locks",
         "LooseItems",
@@ -613,7 +615,7 @@ fn jede_ressource_ist_eingeordnet() {
         "ViewMode",
     ];
     // Folgt aus Content, Assets oder Kommandozeile, oder jedes Bild rechnet es neu.
-    const KEPT: [(&str, &str); 42] = [
+    const KEPT: [(&str, &str); 43] = [
         ("AgentLabelRects", "je Bild"),
         ("CapsuleAssets", "Meshes und Materialien"),
         ("CaptureRequest", "nur Aufnahmen"),
@@ -628,6 +630,7 @@ fn jede_ressource_ist_eingeordnet() {
             "Follow",
             "Kamera des Beobachters; wer fehlt, dem folgt sie nicht",
         ),
+        ("Frames", "Content"),
         ("Furniture", "Content"),
         ("FurnitureView", "Schalter der Ansicht"),
         ("GhostLook", "Material der Vorschau"),

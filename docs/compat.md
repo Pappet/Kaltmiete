@@ -341,6 +341,15 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --shots crates/city_view/shots/jobs.txt --dichte 2 --out bilder/
 ```
 
+Haus gekauft, Wohnung inseriert, Bewerber verglichen und einem zugesagt, in sieben Bildern
+(`shots/vermietung.txt`, mit eigenem Szenario):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario crates/city_view/shots/vermietung.ron \
+  --shots crates/city_view/shots/vermietung.txt --size 1280x720 --out bilder/
+```
+
 Warten, Schlafen mit Wecker und das Ende mit Grund in sechs Bildern (`shots/zeitraffer.txt`, neun
 Spieltage, mit eigenem Szenario; in Lavapipe rund sechs Minuten):
 
@@ -398,17 +407,18 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | Pfeiltasten | umsehen | umsehen, auch im Gehen und bei freier Maus; der Zeitraffer läuft weiter |
 | W A S D | waagerecht über das Viertel | gehen (1,875 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
-| Esc / Linksklick | Menü, nur im Spiel mit Menü / – | schließt erst Kasten, Postfach oder Tasche, dann öffnet es das Menü; ohne Menü gibt es die Maus frei / Maus wieder fangen. Ohne Fokus ist sie immer frei |
+| Esc / Linksklick | Menü, nur im Spiel mit Menü / – | schließt erst Kasten, Postfach, Vermietung (davor ihre Frage) oder Tasche, dann öffnet es das Menü; ohne Menü gibt es die Maus frei / Maus wieder fangen. Ohne Fokus ist sie immer frei |
 | E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, Tür oder Lichtschalter bedienen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
 | O | nur im Spiel: Autopilot an und aus | wie im Beobachter; aus schalten ihn auch ein neuer Druck auf W A S D und `F` (bricht ab); beides geht auf 1× |
 | R | Stockwerk, wie oben | nur im Spiel: Kasten „Warten“ auf und zu (siehe „Zeitraffer“) |
 | 1–5 | wie oben | ohne Spieler wie im Beobachter; im Spiel 1× bis 20×, `4` nur im Schlaf, `5` ohne Wirkung (siehe „Zeitraffer“) |
 | Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel, `B` zeigt den letzten Rückblick, `U` schaltet ihn beim Aufwachen aus und an |
+| M | Möbel | nur im Spiel: Vermietung im eigenen Haus auf und zu; offen wählen Pfeil hoch und runter, Eingabe inseriert oder sagt zu, `Entf` sagt ab, `J` bestätigt (Notiz 0098) |
 | Eingabe, Pfeile, K | – | nur an der eigenen Kasse, solange jemand bezahlt (siehe „Kassieren“) |
 | F8, F9, F10 | nur im Spiel mit Menü: speichern, Spielstände, Menü (siehe „Spielstände“) | wie im Beobachter |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
-| Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+| Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 **Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
 Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und

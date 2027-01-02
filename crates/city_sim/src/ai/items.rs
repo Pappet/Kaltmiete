@@ -53,8 +53,10 @@ pub(super) fn score_loose_items(
             continue;
         };
         let arrival = view.now + route_ticks;
+        let end = arrival + interaction.duration.max_ticks();
         if !admits_activity(view, places, place, arrival)
-            || view.must_leave_before(arrival + interaction.duration.max_ticks())
+            || view.must_leave_before(end)
+            || view.misses_moving_out(places, place, end)
         {
             continue;
         }
