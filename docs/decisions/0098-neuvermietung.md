@@ -187,6 +187,14 @@ Nur die Ansicht ändert sich: kein neuer Zustand, kein Hash, kein Speicherformat
 
 **Bilder:** `crates/city_view/shots/vermietung.txt`. Die Zeile `vermietung` drückt dort dieselben Tasten wie der Spieler.
 
+### Zum Ausprobieren
+
+Die Vorlage `scenarios/start/eigenes_haus.ron` beginnt am Dienstag um 09:45 mit Haus C und leerem C3. Dafür gibt es
+den Startwert `house` (Notiz 0060): Beim Einzug läuft derselbe Kauf wie am Aushang (`estate::buy`), mit
+Anzahlung, Nebenkosten, Raten und Post, bezahlt aus dem Startgeld. Ein Inserat bringt sie nicht mit: Bewerber
+kommen um 10:00 von selbst, eine Viertelstunde nach dem Beginn. Ein fertiger Stand mit Bewerbern bräuchte
+einen zweiten Schalter.
+
 ### Vorläufig, Fragen an Peter
 
 10. **Eigener Kasten auf `M` statt im Postfach?** Empfehlung: ja, sonst sieht man nie zwei Bewerber zugleich. Die Post über neue

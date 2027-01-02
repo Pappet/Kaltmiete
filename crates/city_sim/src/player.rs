@@ -232,6 +232,10 @@ impl SimWorld {
         }
         // Zuletzt: Was er schon meldete oder beauftragte, zählt für den Aushang von heute.
         gig::post_day(world, now);
+        if start.house.is_some() {
+            // Derselbe Kauf wie am Aushang, nur ohne Weg dorthin.
+            estate::buy(world, now).expect("Haus wurde vorab geprüft");
+        }
         // Gibt es schon eine Pose, gilt sie ab jetzt und nicht erst im nächsten
         // gerechneten Tick: Den dürfte der Ereignissprung verschieben.
         follow_pose(world);
