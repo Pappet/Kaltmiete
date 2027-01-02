@@ -14,8 +14,8 @@
 //! tauscht [`crate::reload::enter`] sie gegen die alte. Scheitert etwas davor, läuft das alte
 //! Spiel weiter.
 //!
-//! Die Ressource gibt es nur im Spiel mit Menü. Szenarien, Beobachter, Messungen und Aufnahmen
-//! schreiben nie einen Stand.
+//! Die Ressource gibt es nur im Spiel mit Menü. Szenarien, Beobachter und Aufnahmen schreiben nie
+//! einen Stand, Messungen nur in einen eigenen Ordner (`--messen spiel`).
 //!
 //! **Mitschreiben (#173, Notiz 0071):** An jedem Stand beginnt ein Protokoll der Eingaben, auch an
 //! einem verborgenen nach dem Laden und am Anfang eines neuen Spiels. Der Takt führt die Liste
@@ -182,6 +182,10 @@ impl Session {
     /// # Errors
     /// Kein lesbarer Content oder kein Ordner für die Stände.
     pub fn new(args: &Args) -> Result<Self, String> {
+        // Eine Messung darf die Stände des Spielers nicht einmal finden.
+        if args.measure.is_some() && args.saves.is_none() {
+            return Err("Eine Messung braucht einen eigenen Ordner für ihre Stände".into());
+        }
         let dir = args.saves.clone().or_else(saves::system_dir);
         let dir = dir.ok_or("Kein Ordner für Spielstände gefunden; bitte --spielstaende DIR")?;
         // Der Ordner eines Spiels wird mit diesem verglichen, auch nach einem Wechsel des

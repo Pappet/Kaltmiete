@@ -156,6 +156,23 @@ fn autosave_je_spieltag() {
     }
 }
 
+/// Ohne eigenen Ordner gibt es keine Messung: Die Stände des Spielers fände sie sonst selbst.
+#[test]
+fn messung_nur_im_eigenen_ordner() {
+    let file = std::env::temp_dir().join("messung.json");
+    for scene in &crate::measure::GAME_SCENES {
+        let list = ["--messen", "--messszene", scene.key, "--messdatei"];
+        let list = list.into_iter().chain(file.to_str()).map(str::to_owned);
+        let mut args = crate::args::parse(list).unwrap();
+        let dir = args.saves.clone().unwrap();
+        assert!(dir.starts_with(std::env::temp_dir()));
+        assert_ne!(Some(&dir), saves::system_dir().as_ref());
+        assert!(Session::new(&args).is_ok());
+        args.saves = None;
+        assert!(Session::new(&args).is_err(), "{}", scene.key);
+    }
+}
+
 /// Schnellspeichern, etwas anderes tun, laden: dieselbe Welt, und danach läuft sie bitgleich
 /// weiter wie ohne Unterbrechung.
 #[test]

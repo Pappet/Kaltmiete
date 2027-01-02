@@ -31,6 +31,8 @@ pub struct Header {
     pub shadows: bool,
     /// Nach den Szenen mit festem Licht kommen welche mit Tageslicht.
     pub daylight: bool,
+    /// Danach kommen Szenen mit Spiel und Tageslicht.
+    pub game: bool,
     /// Mit `--kapseln` gemessen.
     pub capsules: bool,
     /// Schichtmaterial statt einfarbiger Flächen.
@@ -535,6 +537,45 @@ fn field_table(rows: &[Row]) -> String {
     )
 }
 
+/// Was ein echtes Spiel kostet: alle Szenen mit dem Hauptthread, denn dort rechnen Spieler,
+/// Tageslicht und Protokoll. Leer ohne `--messen spiel`.
+fn game_table(rows: &[Row]) -> String {
+    if !rows.iter().any(|(s, _)| s.game.is_some()) {
+        return String::new();
+    }
+    let two = |x: f32| format!("{x:.2}").replace('.', ",");
+    let mut out = String::new();
+    for (scene, row) in rows {
+        let target = scene.target_fps();
+        let start = format!("| {} | {} |", scene.title, scale_text(scene.scale));
+        let rest = match row {
+            Ok(r) => {
+                let (mean, p99) = r.main_ms.map_or(("–".into(), "–".into()), |(mean, p99)| {
+                    (two(mean), two(p99))
+                });
+                let met = match r.invalid {
+                    Some(_) => "ungültig",
+                    None if r.stats.low1_fps >= target => "ja",
+                    None => "nein",
+                };
+                format!(
+                    "{mean} | {p99} | {} | {target:.0} | {met}",
+                    floor1(r.stats.low1_fps)
+                )
+            }
+            Err(_) => format!("– | – | – | {target:.0} | nicht gemessen"),
+        };
+        out.push_str(&format!("{start} {rest} |\n"));
+    }
+    format!(
+        "\n| Mit und ohne Spiel | Tempo | Hauptthread: Mittel | 99 % | 1-%-Tief | Ziel | geschafft |\n\
+         | --- | --- | ---: | ---: | ---: | ---: | --- |\n{out}\n\
+         Nur zur Information. Hauptthread: Millisekunden je Bild, alles außer dem Zeichnen, samt \
+         Takt. Die Szenen „Spiel“ beginnen ein neues Spiel mit Spieler, Tageslicht, Protokoll und \
+         Autosave, die anderen haben nichts davon. Für 120× nennt der Plan 30 FPS als Ziel.\n"
+    )
+}
+
 /// Was je Szene gezeichnet wird, nach Gruppen. Leer ohne Ergebnis.
 fn drawn_table(rows: &[Row]) -> String {
     let mut out = String::new();
@@ -612,10 +653,10 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
         distinct(rows, |r| plain(&r.driver)),
         distinct(rows, |r| plain(&r.backend)),
         distinct(rows, |r| format!("{}×{}", r.width, r.height)),
-        if head.daylight {
-            "fest, in den Szenen „Tageslicht“ nach der Uhr"
-        } else {
-            "fest"
+        match (head.daylight, head.game) {
+            (true, _) => "fest, in den Szenen „Tageslicht“ nach der Uhr",
+            (_, true) => "fest, in den Szenen „Spiel“ nach der Uhr",
+            _ => "fest",
         },
         if head.layered {
             "Schichtmaterial"
@@ -651,6 +692,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          Verworfen: nach Hängern ausgelassene Ticks.\n",
     );
     out.push_str(&field_table(rows));
+    out.push_str(&game_table(rows));
     out.push_str(&gpu_table(head, rows));
     out.push_str(&slow_table(rows));
     out.push_str(&rhythm_table(rows));
@@ -711,6 +753,7 @@ pub(super) mod tests {
             slow: Vec::new(),
             long: None,
             drawing: None,
+            main_ms: Some((4.0, 6.5)),
             present: Some("Immediate".into()),
             gpu_times: None,
             frames_us: vec![10_000; 3],
@@ -741,6 +784,7 @@ pub(super) mod tests {
             msaa: 4,
             shadows: true,
             daylight: false,
+            game: false,
             capsules: false,
             layered: true,
             gpu_times: false,
@@ -780,6 +824,32 @@ pub(super) mod tests {
         let text = table(&gray, &rows([60.0; 5]));
         assert!(text.contains("- Flächen: Graubox\n"), "{text}");
         assert!(text.contains("zählt nicht für das Gate (Flächen einfarbig)"));
+    }
+
+    /// Mit Spiel stehen Hauptthread und 1-%-Tief aller Szenen nebeneinander, 120× mit seinem
+    /// eigenen Ziel. Fürs Gate ändert das nichts.
+    #[test]
+    fn spiel_neben_gate() {
+        let mut all = rows([60.0; 5]);
+        assert!(!table(&head(), &all).contains("Hauptthread: Mittel"));
+        let game = super::super::GAME_SCENES.iter();
+        all.extend(game.map(|s| (s, Ok(result(40.0)))));
+        let text = table(
+            &Header {
+                game: true,
+                ..head()
+            },
+            &all,
+        );
+        for line in [
+            "| Treppenhaus Haus A, First-Person | 1× | 4,00 | 6,50 | 60,0 | 55 | ja |",
+            "| Spiel: Treppenhaus Haus A, 08:00 | 1× | 4,00 | 6,50 | 40,0 | 55 | nein |",
+            "| Spiel: Übersicht über 04:00 | 120× | 4,00 | 6,50 | 40,0 | 30 | ja |",
+        ] {
+            assert!(text.contains(line), "{text}");
+        }
+        assert!(text.contains("Gate-Szenen: erfüllt.**"), "{text}");
+        assert!(text.contains("„Spiel“ nach der Uhr"), "{text}");
     }
 
     /// Die Durchgänge je Szene, innere eingerückt, und die Summe neben der Bildzeit. Ohne
