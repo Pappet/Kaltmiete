@@ -1,8 +1,11 @@
 //! Tabelle der Messung als Markdown.
 
 use city_core::TimeScale;
+use serde::Serialize;
 
 use super::drawn::GroupLoad;
+use super::gpu;
+use super::present;
 use super::rhythm::{Beat, LONG};
 use super::run::ROUNDING;
 use super::{
@@ -15,7 +18,7 @@ use crate::bridge::scale_text;
 pub type Row<'a> = (&'a MeasureScene, Result<SceneResult, Gap>);
 
 /// Was für alle Szenen gilt.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Header {
     /// `JJJJ-MM-TT`.
     pub date: String,
@@ -32,12 +35,14 @@ pub struct Header {
     pub capsules: bool,
     /// Schichtmaterial statt einfarbiger Flächen.
     pub layered: bool,
+    /// Mit Zeitstempeln der Grafikkarte (`--messen gpu`).
+    pub gpu_times: bool,
 }
 
 impl Header {
     /// Warum die ganze Messung nicht für das Gate zählt. Hochkant sind Breite und
     /// Höhe vertauscht.
-    fn void(&self, rows: &[Row]) -> Vec<&'static str> {
+    pub fn void(&self, rows: &[Row]) -> Vec<&'static str> {
         let small = |(s, r): &Row| {
             let r = r.as_ref().ok().filter(|_| s.gate);
             r.is_some_and(|r| {
@@ -60,6 +65,9 @@ impl Header {
         }
         if !self.layered {
             why.push("Flächen einfarbig");
+        }
+        if self.gpu_times {
+            why.push("mit GPU-Zeiten, sie kosten selbst Zeit");
         }
         // Kästen und Kapseln sind billiger als Modelle, auch wenn nur eins fehlt.
         let simple = |of: fn(&SceneResult) -> Option<(u32, u32)>| {
@@ -278,6 +286,57 @@ fn figures_table(rows: &[Row]) -> String {
          Übergabe an die Grafikkarte. Was Figuren insgesamt kosten, zeigt nur der Vergleich mit \
          einer Messung mit `--kapseln`. Wessen Figur fehlt, der ist eine Kapsel und zählt nicht \
          mit.\n"
+    )
+}
+
+/// Zeit der Grafikkarte je Durchgang. Leer ohne `--messen gpu`.
+fn gpu_table(head: &Header, rows: &[Row]) -> String {
+    if !head.gpu_times {
+        return String::new();
+    }
+    let two = |x: f32| format!("{x:.2}").replace('.', ",");
+    let mut out = String::new();
+    for (scene, row) in rows {
+        let Some((r, times)) = row
+            .as_ref()
+            .ok()
+            .and_then(|r| Some((r, r.gpu_times.as_ref()?)))
+        else {
+            continue;
+        };
+        let start = format!("| {} | {} |", scene.title, scale_text(scene.scale));
+        for p in &times.passes {
+            let raw = p.name.rsplit('/').next().unwrap_or(&p.name);
+            let name = match gpu::title(&p.name) {
+                Some(title) => format!("{title} (`{raw}`)"),
+                None => format!("`{raw}`"),
+            };
+            let inside = "↳ ".repeat(p.depth as usize);
+            let (mean, p99) = p.ms;
+            out.push_str(&format!(
+                "{start} {inside}{name} | {} | {} |\n",
+                two(mean),
+                two(p99)
+            ));
+        }
+        out.push_str(&format!(
+            "{start} **Summe, im Mittel von {} ms je Bild** | {} | {} |\n",
+            two(1_000.0 / r.stats.mean_fps),
+            two(times.sum_ms.0),
+            two(times.sum_ms.1),
+        ));
+    }
+    if out.is_empty() {
+        return "\n**Keine GPU-Zeiten:** Grafikkarte oder Treiber liefern keine Zeitstempel.\n"
+            .into();
+    }
+    format!(
+        "\n| Zeit der Grafikkarte | Tempo | Durchgang | Mittel | 99 % |\n\
+         | --- | --- | --- | ---: | ---: |\n{out}\n\
+         Millisekunden je Bild, in dem der Durchgang vorkam. ↳: steckt im Durchgang darüber und \
+         zählt in der Summe nicht noch einmal. Nicht jeder Durchgang hat Zeitstempel. Liegt die \
+         Summe nahe an der Bildzeit, bremst die Grafikkarte, sonst Prozessor, Fenstersystem oder \
+         etwas ohne Zeitstempel.\n"
     )
 }
 
@@ -542,7 +601,8 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          - Türen: {}\n\
          - Kulisse: {}\n\
          - Figuren: {}\n\
-         - MSAA {}, Schatten {}, VSync aus (angefordert), {} s je Szene, 1× mit {x1} Ticks je Sekunde\n\n",
+         - MSAA {}, Schatten {}, VSync aus (angefordert), {} s je Szene, 1× mit {x1} Ticks je Sekunde\n\
+         - Bildausgabe: {}\n\n",
         summary(rows, &void),
         head.date,
         head.commit,
@@ -573,6 +633,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
         },
         yes(head.shadows),
         head.seconds,
+        distinct(rows, |r| present::text(r.present.as_deref())),
     );
     out.push_str(
         "| Szene | Tempo | Mittel | 1-%-Tief | P99 | längstes Bild | Takt je Bild | LOD 0 | \
@@ -590,6 +651,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          Verworfen: nach Hängern ausgelassene Ticks.\n",
     );
     out.push_str(&field_table(rows));
+    out.push_str(&gpu_table(head, rows));
     out.push_str(&slow_table(rows));
     out.push_str(&rhythm_table(rows));
     out.push_str(&drawn_table(rows));
@@ -601,6 +663,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
 pub(super) mod tests {
     use super::super::SCENES;
     use super::super::drawn::Drawing;
+    use super::super::gpu::{GpuPass, GpuTimes};
     use super::super::rhythm::LongFrames;
     use super::super::slow::{Cause, SlowFrame};
     use super::*;
@@ -648,6 +711,10 @@ pub(super) mod tests {
             slow: Vec::new(),
             long: None,
             drawing: None,
+            present: Some("Immediate".into()),
+            gpu_times: None,
+            frames_us: vec![10_000; 3],
+            waits_us: vec![None; 3],
         }
     }
 
@@ -676,6 +743,7 @@ pub(super) mod tests {
             daylight: false,
             capsules: false,
             layered: true,
+            gpu_times: false,
         }
     }
 
@@ -696,6 +764,7 @@ pub(super) mod tests {
         let text = table(&head(), &rows([60.0; 5]));
         assert!(text.contains("Gate-Szenen: erfüllt.**"), "{text}");
         assert!(text.contains("2880×1800 echte Pixel, Bildschirm 120,0 Hz"));
+        assert!(text.contains("- Bildausgabe: sofort (Immediate)"));
         assert!(text.contains("MSAA 4, Schatten an, VSync aus (angefordert), 60 s je Szene"));
         assert_eq!(
             row(&text, 1),
@@ -711,6 +780,46 @@ pub(super) mod tests {
         let text = table(&gray, &rows([60.0; 5]));
         assert!(text.contains("- Flächen: Graubox\n"), "{text}");
         assert!(text.contains("zählt nicht für das Gate (Flächen einfarbig)"));
+    }
+
+    /// Die Durchgänge je Szene, innere eingerückt, und die Summe neben der Bildzeit. Ohne
+    /// Zeitstempel steht das da, und ohne die Option nichts.
+    #[test]
+    fn gpu_zeiten_je_durchgang() {
+        let timed = Header {
+            gpu_times: true,
+            ..head()
+        };
+        let mut all = rows([60.0; 5]);
+        assert!(!table(&head(), &all).contains("GPU-Zeiten"));
+        let text = table(&timed, &all);
+        assert!(text.contains("**Keine GPU-Zeiten:**"), "{text}");
+        assert!(text.contains("zählt nicht für das Gate (mit GPU-Zeiten"));
+        let pass = |name: &str, depth, mean| GpuPass {
+            name: name.into(),
+            depth,
+            frames: 10,
+            ms: (mean, 2.0 * mean),
+        };
+        all[0].1.as_mut().unwrap().gpu_times = Some(GpuTimes {
+            frames: 10,
+            passes: vec![
+                pass("main_opaque_pass_3d", 0, 4.0),
+                pass("x", 0, 1.0),
+                pass("x/y", 1, 0.5),
+            ],
+            sum_ms: (5.0, 9.5),
+        });
+        let text = table(&timed, &all);
+        let title = "| Treppenhaus Haus A, First-Person | 1× |";
+        let want = format!(
+            "{title} Deckendes (`main_opaque_pass_3d`) | 4,00 | 8,00 |\n\
+             {title} `x` | 1,00 | 2,00 |\n\
+             {title} ↳ `y` | 0,50 | 1,00 |\n\
+             {title} **Summe, im Mittel von 10,00 ms je Bild** | 5,00 | 9,50 |\n"
+        );
+        assert!(text.contains(&want), "{text}");
+        assert!(!text.contains("Keine GPU-Zeiten"));
     }
 
     /// Jede Szene mit ihren Bildern, auch wenn eine Ursache fehlt. Ohne Bilder entfällt die

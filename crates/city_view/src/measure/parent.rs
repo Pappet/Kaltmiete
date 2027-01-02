@@ -4,6 +4,9 @@
 //! Rückweg zum Start. So beginnt jede Szene im selben Zustand, und eine
 //! abgestürzte nimmt die anderen nicht mit. Fortschritt steht auf stderr, die
 //! Tabelle auf stdout.
+//!
+//! Mit `--laeufe N` kommen alle Szenen N-mal an die Reihe, nicht jede N-mal hintereinander: So
+//! trifft Wärme alle gleich.
 
 use std::ffi::OsString;
 use std::fs;
@@ -14,26 +17,49 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bevy::log::DEFAULT_FILTER;
 
+use super::record::{self, Series};
 use super::run::ABORTED;
 use super::table::{Header, Row, table};
-use super::{FULL_SECONDS, Gap, MeasureScene, SceneResult, field_scenes, scenes};
+use super::{FULL_SECONDS, Gap, MeasureScene, SceneResult, TARGET_FPS, field_scenes, scenes};
 use crate::args::{Args, Measure};
 
 /// So lange darf eine Szene über ihr Messfenster hinaus brauchen: Laden, Warten
 /// auf den Fokus und Einlaufen. Danach gilt sie als hängend.
 const PATIENCE: Duration = Duration::from_secs(300);
 
+/// Exit-Code, wenn alles gültig gemessen ist, aber eine Gate-Szene das Ziel verfehlt.
+const MISSED: u8 = 4;
+
+/// Liest die Datei von `--gegen`. Der Fehler nennt sie, denn der Nutzer hat sie angegeben.
+fn read_series(path: &Path) -> Result<Series, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string());
+    let series = text.and_then(|text| Series::read(&text));
+    series.map_err(|e| format!("--gegen {}: {e}", path.display()))
+}
+
 /// Misst alle Szenen und druckt die Tabelle. Exit-Code 0, wenn jede Gate-Szene
-/// gültig gemessen ist, auch bei verfehltem Ziel.
+/// gültig gemessen ist, [`MISSED`], wenn dabei das Ziel verfehlt ist, sonst 1.
 pub fn run_all(args: &Args, measure: &Measure) -> ExitCode {
+    // Vor der Messung: Eine falsche Datei soll nicht erst nach Minuten auffallen.
+    let before = match measure.against.as_deref().map(read_series).transpose() {
+        Ok(before) => before,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
     let scenes = match measure.field {
         true => field_scenes(),
         false => scenes(measure.daylight),
     };
     let count = scenes.len();
-    let minutes = (count as u32 * (measure.seconds + 12)).div_ceil(60);
+    let minutes = (measure.runs * count as u32 * (measure.seconds + 12)).div_ceil(60);
+    let times = match measure.runs {
+        1 => String::new(),
+        n => format!(", {n}-mal"),
+    };
     eprintln!(
-        "Messung der Bildrate: {} Szenen zu {} s, etwa {minutes} Minuten.\n\
+        "Messung der Bildrate: {} Szenen zu {} s{times}, etwa {minutes} Minuten.\n\
          Es ist nichts zu tun. Bitte nichts anderes starten und das Fenster im Vordergrund \
          lassen.\n\
          Der Bildschirm darf in dieser Zeit nicht ausgehen (Energieeinstellungen).\n\
@@ -49,9 +75,13 @@ pub fn run_all(args: &Args, measure: &Measure) -> ExitCode {
     let head = header(args, measure, &root());
     // Nur für die Meldung, was fehlt: Die Szenen lesen die Figuren selbst und still.
     crate::read_figures(args);
-    let rows = measure_all(&scenes, |i, scene| {
-        eprintln!("\nSzene {} von {count}: {}", i + 1, scene.title);
-        let out = scratch.join(format!("{}.json", scene.key));
+    let runs = repeat(measure.runs, &scenes, |run, i, scene| {
+        let of = match measure.runs {
+            1 => String::new(),
+            n => format!("Lauf {run} von {n}, "),
+        };
+        eprintln!("\n{of}Szene {} von {count}: {}", i + 1, scene.title);
+        let out = scratch.join(format!("{}-{run}.json", scene.key));
         let row = measure_scene(args, measure, scene, &out);
         match &row {
             Ok(SceneResult {
@@ -64,23 +94,91 @@ pub fn run_all(args: &Args, measure: &Measure) -> ExitCode {
     });
     // Nur der eigene Ordner im Temp-Verzeichnis; ein Rest stört nicht.
     let _ = fs::remove_dir_all(&scratch);
-    if rows.iter().all(|(_, row)| row.is_err()) {
+    if runs.iter().flatten().all(|(_, row)| row.is_err()) {
         eprintln!("\nKeine Szene gemessen, deshalb keine Tabelle.");
         return ExitCode::FAILURE;
     }
-    let text = table(&head, &rows);
+    let (text, json) = match report(&head, &scenes, &runs, before.as_ref()) {
+        Ok(both) => both,
+        Err(e) => {
+            eprintln!("Bericht nicht zu schreiben: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     // Erst ablegen: Ist die Ausgabe schon zu, bliebe von der Messung sonst nichts.
-    let saved = save(&root().join("reports"), &head, &text);
+    let saved = save(&root().join("reports"), &head, &text, &json);
     let _ = writeln!(std::io::stdout(), "\n{text}");
     match saved {
-        Ok(name) => eprintln!("Die Tabelle liegt auch in reports/{name}."),
-        Err(e) => eprintln!("Die Tabelle ließ sich nicht in reports/ ablegen: {e}"),
+        Ok(name) => eprintln!(
+            "Die Tabelle liegt auch in reports/{name}.md, alle Bildzeiten in reports/{name}.json."
+        ),
+        Err(e) => eprintln!("Der Bericht ließ sich nicht in reports/ ablegen: {e}"),
     }
-    if complete(&rows) {
-        ExitCode::SUCCESS
+    ExitCode::from(exit_code(&head, &runs))
+}
+
+/// 1, wenn eine Gate-Szene in irgendeinem Lauf fehlt oder ungültig ist, [`MISSED`], wenn eine
+/// das Ziel verfehlt, sonst 0. Zählt die Messung ohnehin nicht fürs Gate (Probe, Graubox),
+/// gibt es auch nichts zu verfehlen.
+fn exit_code(head: &Header, runs: &[Vec<Row>]) -> u8 {
+    let missed = |(scene, row): &Row| {
+        scene.gate && row.as_ref().is_ok_and(|r| r.stats.low1_fps < TARGET_FPS)
+    };
+    let counts = runs.iter().all(|rows| head.void(rows).is_empty());
+    if !runs.iter().all(|rows| complete(rows)) {
+        1
+    } else if counts && runs.iter().flatten().any(missed) {
+        MISSED
     } else {
-        ExitCode::FAILURE
+        0
     }
+}
+
+/// Alle Szenen `times`-mal. Nach einem Abbruch beginnt kein Lauf mehr.
+fn repeat(
+    times: u32,
+    scenes: &[&'static MeasureScene],
+    mut one: impl FnMut(u32, usize, &'static MeasureScene) -> Result<SceneResult, Gap>,
+) -> Vec<Vec<Row<'static>>> {
+    let mut runs: Vec<Vec<Row>> = Vec::new();
+    for run in 1..=times {
+        let aborted = |(_, row): &Row| *row == Err(Gap::Aborted);
+        if runs.iter().flatten().any(aborted) {
+            break;
+        }
+        runs.push(measure_all(scenes, |i, scene| one(run, i, scene)));
+    }
+    runs
+}
+
+/// Bericht und JSON. Übersicht über die Läufe und Vergleich stehen am Ende: Dort sieht sie im
+/// Terminal, wer gemessen hat.
+fn report(
+    head: &Header,
+    scenes: &[&MeasureScene],
+    runs: &[Vec<Row>],
+    before: Option<&Series>,
+) -> Result<(String, String), String> {
+    let mut text = String::new();
+    for (rows, run) in runs.iter().zip(1..) {
+        let one = table(head, rows);
+        match runs.len() {
+            1 => text.push_str(&one),
+            n => {
+                let title = format!("# Messung der Bildrate, Lauf {run} von {n}");
+                let body = one.split_once('\n').map_or("", |(_, body)| body);
+                let gap = if run == 1 { "" } else { "\n" };
+                text.push_str(&format!("{gap}{title}\n{body}"));
+            }
+        }
+    }
+    let json = record::json(head, runs).map_err(|e| e.to_string())?;
+    let now = Series::read(&json)?;
+    text.push_str(&record::runs_table(scenes, runs.len(), &now));
+    if let Some(before) = before {
+        text.push_str(&record::compare(scenes, before, &now));
+    }
+    Ok((text, json))
 }
 
 /// Jede Gate-Szene gültig gemessen?
@@ -135,16 +233,18 @@ fn measure_scene(
 }
 
 fn child_args(args: &Args, measure: &Measure, scene: &MeasureScene, out: &Path) -> Vec<OsString> {
-    let mut list: Vec<OsString> = vec![
-        "--messen".into(),
-        measure.seconds.to_string().into(),
+    let mut list: Vec<OsString> = vec!["--messen".into(), measure.seconds.to_string().into()];
+    if measure.gpu {
+        list.push("gpu".into());
+    }
+    list.extend([
         "--messszene".into(),
         scene.key.into(),
         "--messdatei".into(),
         out.into(),
         "--msaa".into(),
         args.msaa.to_string().into(),
-    ];
+    ]);
     if let Some((w, h)) = measure.size {
         list.extend(["--size".into(), format!("{w}x{h}").into()]);
     }
@@ -222,6 +322,7 @@ fn header(args: &Args, measure: &Measure, repo: &Path) -> Header {
         daylight: measure.daylight,
         capsules: args.capsules,
         layered: crate::read_materials(args).is_some(),
+        gpu_times: measure.gpu,
     }
 }
 
@@ -245,9 +346,9 @@ fn date(mut days: u64) -> String {
     format!("{year}-{month:02}-{:02}", days + 1)
 }
 
-/// Legt die Tabelle ab und gibt den Dateinamen zurück. Eine ältere Messung
-/// desselben Commits bleibt: Ein zweiter Lauf in 1080p gehört daneben.
-fn save(dir: &Path, head: &Header, text: &str) -> std::io::Result<String> {
+/// Legt Bericht und JSON ab und gibt ihren gemeinsamen Namen ohne Endung zurück. Eine ältere
+/// Messung desselben Commits bleibt: Ein zweiter Lauf in 1080p gehört daneben.
+fn save(dir: &Path, head: &Header, text: &str, json: &str) -> std::io::Result<String> {
     fs::create_dir_all(dir)?;
     let probe = if head.seconds < FULL_SECONDS {
         "-probe"
@@ -255,6 +356,7 @@ fn save(dir: &Path, head: &Header, text: &str) -> std::io::Result<String> {
         ""
     };
     let look = if head.layered { "" } else { "-graubox" };
+    let gpu = if head.gpu_times { "-gpu" } else { "" };
     let mut n = 1;
     loop {
         let again = if n == 1 {
@@ -262,9 +364,19 @@ fn save(dir: &Path, head: &Header, text: &str) -> std::io::Result<String> {
         } else {
             format!("-{n}")
         };
-        let name = format!("m3-{}{look}{probe}{again}.md", head.commit);
-        match fs::File::create_new(dir.join(&name)) {
-            Ok(mut file) => return file.write_all(text.as_bytes()).map(|()| name),
+        let name = format!("m3-{}{look}{gpu}{probe}{again}", head.commit);
+        let data = dir.join(format!("{name}.json"));
+        // Beide unter demselben Namen, auch wenn nur eine der beiden schon da ist.
+        if data.exists() {
+            n += 1;
+            continue;
+        }
+        match fs::File::create_new(dir.join(format!("{name}.md"))) {
+            Ok(mut file) => {
+                file.write_all(text.as_bytes())?;
+                fs::write(data, json)?;
+                return Ok(name);
+            }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => n += 1,
             Err(e) => return Err(e),
         }
@@ -320,6 +432,71 @@ mod tests {
         assert!(complete(&rows));
     }
 
+    /// Nach jedem Lauf beginnt die Liste von vorn; ein Abbruch beendet auch die folgenden.
+    #[test]
+    fn laeufe_hintereinander() {
+        let list = scenes(false);
+        let mut order = Vec::new();
+        let runs = repeat(3, &list, |run, i, _| {
+            order.push((run, i));
+            Ok(result(60.0))
+        });
+        let want: Vec<_> = (1..=3).flat_map(|r| (0..5).map(move |i| (r, i))).collect();
+        assert_eq!((runs.len(), order), (3, want));
+        let runs = repeat(3, &list, |run, i, _| match (run, i) {
+            (2, 1) => Err(Gap::Aborted),
+            _ => Ok(result(60.0)),
+        });
+        assert_eq!(runs.len(), 2);
+        assert_eq!(exit_code(&head(), &runs), 1);
+    }
+
+    #[test]
+    fn exit_codes() {
+        let run = |info: f32, gate: f32| {
+            measure_all(&scenes(false), |_, s| {
+                let mut r = result(60.0);
+                r.stats.low1_fps = if s.gate { gate } else { info };
+                Ok(r)
+            })
+        };
+        assert_eq!(exit_code(&head(), &[run(20.0, 55.0)]), 0);
+        assert_eq!(exit_code(&head(), &[run(60.0, 54.9)]), MISSED);
+        // Ein schlechter Lauf von dreien genügt.
+        let runs = [run(60.0, 60.0), run(60.0, 50.0), run(60.0, 60.0)];
+        assert_eq!(exit_code(&head(), &runs), MISSED);
+        // Eine Probe sagt nichts über das Ziel.
+        let probe = Header {
+            seconds: 2,
+            ..head()
+        };
+        assert_eq!(exit_code(&probe, &[run(60.0, 20.0)]), 0);
+        let gone = measure_all(&scenes(false), |_, _| Err(Gap::NoResult));
+        assert_eq!(exit_code(&head(), &[run(60.0, 20.0), gone]), 1);
+    }
+
+    /// Ein Lauf sieht aus wie bisher; bei mehreren folgen Übersicht und Vergleich.
+    #[test]
+    fn bericht() {
+        let list = scenes(false);
+        let of = |n| repeat(n, &list, |_, _, _| Ok(result(60.0)));
+        let (one, json) = report(&head(), &list, &of(1), None).unwrap();
+        assert_eq!(one, table(&head(), &of(1)[0]));
+        let old = Series::read(&json).unwrap();
+        let (text, _) = report(&head(), &list, &of(2), Some(&old)).unwrap();
+        for part in ["Lauf 1 von 2", "Lauf 2 von 2", "## Vergleich mit Commit"] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(text.rfind("Lauf 2 von 2") < text.find("## Vergleich"));
+    }
+
+    /// Die Meldung nennt die Datei, die der Nutzer angegeben hat.
+    #[test]
+    fn gegen_ohne_datei() {
+        let error = read_series(Path::new("gibt-es-nicht.json")).err().unwrap();
+        assert!(error.starts_with("--gegen gibt-es-nicht.json: "), "{error}");
+    }
+
     /// Das Kind versteht genau, was die Eltern verlangen, auch das Licht der Szene.
     #[test]
     fn child_gets_the_options() {
@@ -330,8 +507,9 @@ mod tests {
             &["--kapseln", "--assets", "modelle"],
             &["--figuren"],
             &["--graubox"],
+            &["--laeufe", "3", "--gegen", "alt.json"],
         ] {
-            let list = [&["--messen", "5", "licht"], extra].concat();
+            let list = [&["--messen", "5", "licht", "gpu"], extra].concat();
             let given = args::parse(list.into_iter().map(str::to_owned)).unwrap();
             let measure = given.measure.clone().unwrap();
             for scene in scenes(measure.daylight).into_iter().chain(&FIELD_SCENES) {
@@ -344,7 +522,10 @@ mod tests {
                     measure: Some(Measure {
                         scene: Some((scene, "a.json".into())),
                         daylight: false,
-                        ..measure
+                        // Beides ist Sache der Eltern.
+                        runs: 1,
+                        against: None,
+                        ..measure.clone()
                     }),
                     ..scene.args(given.clone())
                 };
@@ -475,15 +656,24 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("messen-test-{}", std::process::id()));
         let names: Vec<_> = ["a", "b"]
             .iter()
-            .map(|text| save(&dir, &head(), text).unwrap())
+            .map(|text| save(&dir, &head(), text, "{}").unwrap())
             .collect();
-        assert_eq!(names, ["m3-982d862.md", "m3-982d862-2.md"]);
+        assert_eq!(names, ["m3-982d862", "m3-982d862-2"]);
         let gray = Header {
             layered: false,
             ..head()
         };
-        assert_eq!(save(&dir, &gray, "c").unwrap(), "m3-982d862-graubox.md");
-        let first = fs::read_to_string(dir.join(&names[0])).unwrap();
+        assert_eq!(save(&dir, &gray, "c", "{}").unwrap(), "m3-982d862-graubox");
+        // Auch eine einzelne JSON-Datei bleibt liegen, und die Namen bleiben gleich.
+        fs::write(dir.join("m3-982d862-gpu.json"), "alt").unwrap();
+        let gpu = Header {
+            gpu_times: true,
+            ..head()
+        };
+        assert_eq!(save(&dir, &gpu, "d", "neu").unwrap(), "m3-982d862-gpu-2");
+        let old = fs::read_to_string(dir.join("m3-982d862-gpu.json")).unwrap();
+        assert_eq!(old, "alt");
+        let first = fs::read_to_string(dir.join(format!("{}.md", names[0]))).unwrap();
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(first, "a");
     }
