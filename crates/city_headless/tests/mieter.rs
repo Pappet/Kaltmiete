@@ -7,7 +7,7 @@
 //!
 //! In beiden Fällen senkt nur die Miete, die wirklich ankam, seine Sozialleistung (Notiz 0099).
 //!
-//! Die Szenarien dazu kommen mit 5.8. Mit `debug_assertions` ignoriert; CI führt den Test im
+//! Die Szenarien dazu prüft `hauspflege` (Notiz 0103). Mit `debug_assertions` ignoriert; CI führt den Test im
 //! Release aus:
 //!   cargo test --release -p city_headless --test mieter -- --nocapture
 

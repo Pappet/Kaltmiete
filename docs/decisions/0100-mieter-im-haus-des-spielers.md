@@ -83,5 +83,5 @@ Gebaut ist überall die Empfehlung.
 
 ## Folgen
 
-- **5.8:** Die Szenarien „Vernachlässigtes Haus“ und „Gepflegtes Haus“ können die Briefe im Report zählen
+- **5.8:** Die Szenarien „Vernachlässigtes Haus“ und „Gepflegtes Haus“ (Notiz 0103) zählen die Briefe im Report
   (`mietminderung`, `mieter_unzufrieden`, `mieter_gekuendigt`, `mieter_ausgezogen`).
