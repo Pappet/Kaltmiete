@@ -10,7 +10,7 @@
 //! Das gilt nur mit allen Stockwerken und Decken, also in First-Person. Im Beobachter fehlen
 //! Decken und Dächer, dort ist alles zu sehen.
 //!
-//! Betroffen ist, was [`InRoom`] trägt: die Kulisse, der größte Teil aller Dreiecke. Ihre
+//! Betroffen ist, was [`InRoom`] trägt: Möbel und Kulisse, der größte Teil aller Dreiecke. Ihre
 //! Schatten sind eigene Meshes. Sie bleiben, wenn der Raum zu sehen ist oder die Sonne durch
 //! ihn hindurch anderswo hinscheint ([`Sight::sun_crosses`]).
 

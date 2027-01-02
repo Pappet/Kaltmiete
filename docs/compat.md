@@ -835,7 +835,8 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   - Gesucht werden Abstände von 0,25 bis 10 s, mit mindestens sechs Schlägen im Messfenster.
 - **Gezeichnet:** Die letzte Tabelle zählt je Szene einmal beim Einlaufen Meshes und Dreiecke je
   Gruppe (Graubox, Möbel, Kulisse, Türen, Figuren), auch die für die Schattenkarte, und die
-  Zeichenaufrufe. In First-Person fehlt Kulisse, die hinter Wänden liegt (Notiz 0075).
+  Zeichenaufrufe. In First-Person fehlen Möbel und Kulisse, die hinter Wänden liegen (Notizen 0055
+  und 0075).
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er

@@ -1,6 +1,6 @@
 //! Zustand der Möbel, Türen, Fensterrahmen und Kulisse im Bild (Notiz 0069).
 //!
-//! Möbel sind je Stockwerk und Material zusammengefasst ([`crate::models`]). Jede Ecke trägt
+//! Möbel sind je Raum und Material zusammengefasst ([`crate::models`]). Jede Ecke trägt
 //! deshalb die Nummer ihres Möbels, und eine kleine Textur nennt zu jeder Nummer den Zustand.
 //! Ändert er sich in der Simulation, ändert sich nur ein Texel: Ein repariertes Bett sieht
 //! im nächsten Bild besser aus, und kein Mesh wird neu gebaut.

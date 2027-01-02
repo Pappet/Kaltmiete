@@ -540,7 +540,7 @@ fn modelle_decken_ihre_grundflaeche() {
             .map(Vec3::from)
             .collect();
         let b = furn.boxes.iter().find(|b| b.object == p.object).unwrap();
-        let level = (p.building.as_deref(), p.floor);
+        let level = (p.building.as_deref(), p.floor, furniture_spot(p));
         let shadows = merge_shadows(&one, &set);
         assert!(shadows.keys().eq([&level]));
         // Der Schatten eines Quaders ist genau dieser Quader.
@@ -553,7 +553,8 @@ fn modelle_decken_ihre_grundflaeche() {
                 assert!(off.abs().max_element() < 0.0015, "{}: {off}", p.object);
             }
         }
-        assert_eq!((batch.building.as_deref(), batch.floor), level);
+        let of_batch = (batch.building.as_deref(), batch.floor, batch.node);
+        assert_eq!(of_batch, (level.0, level.1, level.2.0));
         turns.insert(p.pose.rot);
     }
     assert_eq!(turns.len(), 4);
@@ -610,6 +611,7 @@ fn licht_je_raum_und_richtung() {
             assert_eq!(row, FURNITURE_ROW as f32);
             let p = &furn.placements[i as usize];
             assert_eq!((&p.building, p.floor), (&batch.building, batch.floor));
+            assert_eq!(p.building.is_some().then_some(p.place), batch.node);
             owners.insert(i as usize);
         }
     }
@@ -672,13 +674,13 @@ fn meshes_folgen_schnitt_und_taste() {
         (&view, &cut),
     );
     app.world_mut().flush();
-    let levels: std::collections::BTreeSet<_> = furn
+    let rooms: std::collections::BTreeSet<_> = furn
         .placements
         .iter()
         .filter(|p| p.footprint.is_some())
-        .map(|p| (&p.building, p.floor))
+        .map(|p| (&p.building, p.floor, furniture_spot(p)))
         .collect();
-    assert_eq!(meshes.len(), (3 + 1) * levels.len());
+    assert_eq!(meshes.len(), (3 + 1) * rooms.len());
     assert_eq!(materials.len(), 3 + 1, "je Oberfläche und für die Schatten");
     let world = app.world_mut();
     let mut items = world.query::<(&FurnitureItem, &Visibility)>();
@@ -700,13 +702,13 @@ fn meshes_folgen_schnitt_und_taste() {
         for (item, visible, no_shadow, layers) in items.iter(world) {
             casters += usize::from(!no_shadow);
             let hidden = RenderLayers::layer(SHADOW_LAYER);
-            assert_eq!(layers, (!no_shadow).then_some(&hidden));
+            assert_eq!(layers == Some(&hidden), !no_shadow);
             if *visible != Visibility::Hidden {
                 shown.insert(item.floor);
                 assert!(item.building.is_none() || item.floor <= 0);
             }
         }
-        assert_eq!(casters, levels.len());
+        assert_eq!(casters, rooms.len());
         shown.len()
     };
     let first = state(&mut app);

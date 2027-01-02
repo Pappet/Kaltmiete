@@ -220,7 +220,7 @@ draußen Blicke zu jedem Stück, und keins, das frei zu sehen ist, darf fehlen.
   ihn hindurch anderswo hinscheint.
 - Was durch eine Wand ragt, wird immer gezeichnet.
 - Im Beobachter ändert sich nichts, dort fehlen Decken und Dächer.
-- **Möbel** zeichnet die Ansicht weiter auch hinter Wänden. Sie lassen sich genauso teilen; das ist offen.
+- **Möbel** folgen seit #363 derselben Regel (Notiz 0055, Nachtrag).
 
 Dreiecke je Bild, gezählt beim Einlaufen von `--messen`, mit Kapseln statt Figuren und ohne
 Schichtmaterial, vor #282:
