@@ -12,6 +12,18 @@ Scenario(
     start: Some("1 10:00"),
     objects: {
         "c_flat_1_radiator": (broken: Some(true)),
+        // Haus C ist sonst abgenutzt (Notiz 0106). Hier ist der Rest neu, damit sich die beiden
+        // Läufe nur durch diesen einen Mangel unterscheiden.
+        "c_flat_1_stove": (condition: Some(100)),
+        "c_flat_1_faucet": (condition: Some(100)),
+        "c_flat_1_bed_1": (condition: Some(100)),
+        "c_flat_1_bed_2": (condition: Some(100)),
+        "c_flat_1_bed_3": (condition: Some(100)),
+        "c_flat_2_radiator": (condition: Some(100)),
+        "c_flat_2_stove": (condition: Some(100)),
+        "c_flat_2_faucet": (condition: Some(100)),
+        "c_flat_2_bed_1": (condition: Some(100)),
+        "c_flat_2_bed_2": (condition: Some(100)),
     },
     player: Some((
         balance: Some(300_000),

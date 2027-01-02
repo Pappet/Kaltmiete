@@ -9,7 +9,8 @@ use city_content::{Registry, ScenarioDef};
 use city_core::{FlowCategory, Money, SimTime};
 use city_headless::{RunConfig, build_world, run};
 use city_sim::economy::{AccountId, BookingPurpose, Party};
-use city_sim::{SimWorld, player::MessageKind};
+use city_sim::objects::ObjectState;
+use city_sim::{ObjectIndex, SimWorld, object_id, player::MessageKind};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -157,4 +158,51 @@ fn voller_lauf_gleich() {
     config.days = 9;
     let fast = observe(&config, &registry, true).1;
     assert_eq!(fast, observe(&config, &registry, false).1);
+}
+
+/// „Heruntergekommen“ gilt am Kauftag noch (Notiz 0106), mit dem Profil „MVP“ an Tag 8 und sonst in
+/// der sechsten Woche: Der Verkäufer repariert nur, was ausfällt. Andere Häuser sind in gutem
+/// Zustand.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
+fn beim_kauf_ist_haus_c_abgenutzt() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for seed in 1..=8 {
+        let mut registry = Registry::load_dir(root.join("content")).unwrap();
+        let mut scenario = ScenarioDef::load(root.join("scenarios/mini_56_tage.ron")).unwrap();
+        scenario.seed = seed;
+        scenario.apply(&mut registry).unwrap();
+        let config = RunConfig::from_scenario(&scenario);
+        let mut sim = build_world(&config, &registry).unwrap().0;
+        let layout = registry.district_layout("mini").unwrap();
+        // Zustand in ganzen Punkten, nur was verschleißt.
+        let conditions = |sim: &SimWorld, flats: &str| -> Vec<u32> {
+            let all = layout.placed_objects().iter();
+            let worn = all.filter(|o| o.key.starts_with(flats)).filter(|o| {
+                let wear = &registry.objects[&o.object_type].wear;
+                wear.per_day > 0.0 || wear.per_use > 0.0
+            });
+            let world = sim.world();
+            worn.map(|o| {
+                let entity = world.resource::<ObjectIndex>().0[&object_id("mini", &o.key)];
+                world.get::<ObjectState>(entity).unwrap().condition_milli / 1_000
+            })
+            .collect()
+        };
+        let mean = |values: &[u32]| values.iter().sum::<u32>() / values.len() as u32;
+        for day in [8, 36] {
+            sim.run_until(SimTime::at(day - 1, 9, 0), true);
+            let (c, b) = (conditions(&sim, "c_flat_"), conditions(&sim, "b_flat_"));
+            println!(
+                "Seed {seed}, Tag {day}: Haus C {} {c:?}, Haus B {}",
+                mean(&c),
+                mean(&b)
+            );
+            assert_eq!(c.len(), 15);
+            assert!(mean(&c) <= 50, "Seed {seed}, Tag {day}: {c:?}");
+            let low = c.iter().filter(|&&value| value < 50).count();
+            assert!(low >= 8, "Seed {seed}, Tag {day}: {c:?}");
+            assert!(mean(&b) >= 75, "Seed {seed}, Tag {day}: {b:?}");
+        }
+    }
 }

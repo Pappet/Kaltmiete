@@ -51,6 +51,7 @@ in der Notunterkunft, Kennzahlen, Szenarien und diese Notiz.
 - **O7:** Abgenutzte Startwerte nur im Szenario `maengel_14_tage`.
   `mini_7_tage` bleibt die Grundlinie. Die Spielerwohnung `a_flat_2` startet
   mit Hahn 45, Heizung 48 und Bett 35, alle über ihrer Ausfallschwelle.
+  *Nachtrag (2027-01-02):* Auch Haus C startet abgenutzt (Notiz 0106).
 - **O8:** Samstags-Halbschicht des Handwerkers 07:30–12:30.
 - **O19:** Nur Objekte mit Eigentümerkonto fallen aus.
 - **O20:** Die Reparatur bucht nach den Effekten (Variante b, Punkt 6).
