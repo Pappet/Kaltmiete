@@ -469,6 +469,12 @@ fn key(kind: &MessageKind) -> &'static str {
         MessageKind::Applications { .. } => "bewerber",
         MessageKind::TenantMovedIn { .. } => "mieter_eingezogen",
         MessageKind::TenantCancelled { .. } => "einzug_geplatzt",
+        MessageKind::RentReduced { .. } => "mietminderung",
+        MessageKind::RepairBill { .. } => "handwerkerrechnung",
+        MessageKind::BillOverdue { .. } => "rechnung_ueberfaellig",
+        MessageKind::TenantUnhappy { .. } => "mieter_unzufrieden",
+        MessageKind::TenantLeaves { .. } => "mieter_gekuendigt",
+        MessageKind::TenantMovedOut { .. } => "mieter_ausgezogen",
     }
 }
 

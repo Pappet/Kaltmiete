@@ -44,8 +44,8 @@ use crate::player::job::{Employment, Post, Record, Shift};
 use crate::player::lamp::HandLamp;
 use crate::player::till::{Serving, Till};
 use crate::player::{
-    ActiveLapse, Applicant, ApplicantMember, Estate, GigBoard, GigKind, HandLamps, House, Letting,
-    Listing, Lodging, Mailbox, Message, MessageKind, OpenDoors, PlayerActivity, Promise,
+    ActiveLapse, Applicant, ApplicantMember, Bill, Estate, GigBoard, GigKind, HandLamps, House,
+    Letting, Listing, Lodging, Mailbox, Message, MessageKind, OpenDoors, PlayerActivity, Promise,
 };
 use crate::population::{Household, HouseholdMember, Households, Identity};
 use crate::queues::{QueueMember, QueueState};
@@ -356,7 +356,8 @@ relink! {
     ActiveLapse { since, until, next_message, critical, task, shift }
     GigBoard { day, crates, repair, taken, passed }
     Lodging { last_home, fee_due }
-    Estate { listed, house }
+    Estate { listed, house, bills }
+    Bill { object, type_id, place, amount, open, fee, issued, due }
     Letting { listings, last_number }
     Listing { since, applicants, promise }
     Promise { applicant, moves_in_at }
@@ -364,7 +365,7 @@ relink! {
     ApplicantMember { role, identity }
     House {
         building, owner, seller, since, weekly_rate, weekly_tax, debt, open_rates, open_tax,
-        overdue_since, own_repair,
+        overdue_since, own_repair, seen,
     }
     CrateGig { pallet, rack }
     Message { id, at, kind, read }
@@ -537,6 +538,7 @@ impl Relink for PlayerCommand {
                 object: ObjectId(_),
             }
             | Self::PayArrears { amount: Money(_) }
+            | Self::PayBill { bill: _ }
             | Self::DecideRepair {
                 object: ObjectId(_),
                 by: _,
@@ -630,6 +632,46 @@ impl Relink for MessageKind {
                 rent: Money(_),
             }
             | Self::TenantCancelled { unit: _, tenant: _ }
+            | Self::RepairBill {
+                job: JobId(_),
+                type_id: _,
+                place: PlaceId(_),
+                amount: Money(_),
+                due: SimTime(_),
+            }
+            | Self::BillOverdue {
+                job: JobId(_),
+                type_id: _,
+                place: PlaceId(_),
+                open: Money(_),
+                fee: Money(_),
+            }
+            | Self::RentReduced {
+                contract: ContractId(_),
+                unit: _,
+                defect: DefectId(_),
+                type_id: _,
+                amount: Money(_),
+            }
+            | Self::TenantUnhappy {
+                contract: ContractId(_),
+                unit: _,
+                notice_at: SimTime(_),
+            }
+            | Self::TenantLeaves {
+                contract: ContractId(_),
+                unit: _,
+                moves_out_at: SimTime(_),
+                cause: _,
+            }
+            | Self::TenantMovedOut {
+                contract: ContractId(_),
+                unit: _,
+                cause: _,
+                from_deposit: Money(_),
+                refund: Money(_),
+                written_off: Money(_),
+            }
             | Self::BenefitCut {
                 amount: Money(_),
                 from_house: Money(_),

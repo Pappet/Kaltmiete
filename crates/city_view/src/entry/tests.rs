@@ -9,8 +9,9 @@ use city_content::{AccessContext, Registry};
 use std::collections::BTreeSet;
 
 /// Dateien in `scenarios/start/`; eine neue kommt hier dazu.
-const TEMPLATES: [&str; 11] = [
+const TEMPLATES: [&str; 12] = [
     "bewerbung",
+    "eigenes_haus",
     "kalte_wohnung",
     "kasse_mit_schlange",
     "kasse_uebernehmen",
@@ -156,6 +157,22 @@ fn vorlagen_in_der_ansicht() {
         assert_eq!(crate::act::tests::place(&app), place, "{name}");
         assert!(sim(&app).player().is_some());
     }
+}
+
+/// `eigenes_haus` ist sofort zum Ausprobieren da: `M` und Eingabe inserieren Wohnung C3, und um 10:00
+/// kommt der Tag mit den ersten Bewerbern.
+#[test]
+fn eigenes_haus_mit_den_tasten() {
+    let (args, scenario) = begin(&["--scenario", &file("eigenes_haus")]);
+    let at = scenario.start_time().unwrap().unwrap();
+    let mut app = playing(&args, 60.0, at, None);
+    tap(&mut app, KeyCode::KeyM);
+    tap(&mut app, KeyCode::Enter);
+    frames(&mut app, 10);
+    assert_eq!(note(&app), "Wohnung C3 ist inseriert");
+    let flats = sim(&app).player_flats();
+    let listed = flats.iter().filter(|f| f.listing.is_some());
+    assert_eq!(listed.count(), 1);
 }
 
 /// Der Hauskauf mit den Tasten (Notiz 0093): `E` allein kauft nichts, `Q` und `E` beginnen, und

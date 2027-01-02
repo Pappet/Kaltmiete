@@ -391,11 +391,16 @@ fn esc_erst_die_frage_dann_der_kasten() {
 #[test]
 fn j_gilt_nur_dem_offenen_kasten() {
     let mut app = landlord(2);
-    let all = waiting(&app);
-    // In der leeren Wohnung erfährt er es sofort.
-    let broken = object_id("mini", "c_flat_3_radiator");
+    // Die leere Wohnung meldet nichts (Notiz 0097), der Mieter von C1, sobald er es merkt.
+    let broken = object_id("mini", "c_flat_1_radiator");
     assert!(sim_mut(&mut app).fail_object_for_test(broken));
+    while sim(&app).player_house_defects().is_empty() {
+        let until = sim(&app).now() + SimTime::TICKS_PER_HOUR;
+        skip(&mut app, until);
+    }
     frames(&mut app, 5);
+    let all = waiting(&app);
+    assert!(!all.is_empty());
     let decided = |app: &App| -> Vec<Intent> {
         let entries = clock(app).log.entries.iter();
         let repairs = entries.filter_map(|e| match e {

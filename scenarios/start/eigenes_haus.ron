@@ -1,0 +1,18 @@
+// Dienstag, 09:45, auf dem Gehweg vor Haus C, das dem Spieler eben gehört (Notiz 0098): Von 3.000 €
+// sind Anzahlung und Nebenkosten bezahlt, der Rest läuft in Raten. Wohnung C3 ist leer. Mit `M`
+// öffnen, mit Eingabe inserieren; die ersten Bewerber melden sich um 10:00, dann täglich.
+// Nach einer Zusage ist am Montag um 18:00 Einzug.
+//   cargo run --release -p city_view -- --scenario scenarios/start/eigenes_haus.ron
+Scenario(
+    name: "Eigenes Haus",
+    district: "mini",
+    seed: 1,
+    days: 3,
+    start: Some("2 09:45"),
+    player: Some((
+        balance: Some(300_000),
+        place: Some("sidewalk_c"),
+        house: Some("house_c"),
+    )),
+    expectations: [MoneyConservation, ItemConservation],
+)

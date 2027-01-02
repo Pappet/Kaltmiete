@@ -113,68 +113,65 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let mip = mip_of(max(length(dpdx(p)), length(dpdy(p))) * TEXELS);
     let look = look_of();
 
-    // Bleibt sauber, etwa Waren und Leuchtendes.
-    if look.x != NONE || look.z > 0 {
-        let plane = plane_of(p, (texture_from_world * vec4(in.world_normal, 0.0)).xyz);
-        let coarse = vec2<i32>(floor(uv_on(plane, p) * TEXELS / f32(1 << u32(mip))));
+    let plane = plane_of(p, (texture_from_world * vec4(in.world_normal, 0.0)).xyz);
+    let coarse = vec2<i32>(floor(uv_on(plane, p) * TEXELS / f32(1 << u32(mip))));
 
-        var seed = 0;
-        var decay = 0.0;
-        @if(VERTEX_UVS_B) {
-            let owner = vec2<i32>(round(in.uv_b));
-            seed = owner.x + owner.y * 211 + 1;
-            // Wie `aged` in Rust.
-            decay = 1.0 - state_of(owner);
-            decay *= decay;
-        }
-
-        var level = 0.0;
-        if look.x != NONE {
-            let at = select(coarse, coarse.yx, look.y == 1 && plane.axis != 1);
-            level = (base_at(wrap(at, TILE >> u32(mip)), look.x, mip) * 5.0 - 2.6) * strength_of();
-        }
-
-        var ramp = NONE;
-        var page = NONE;
-        var limits = vec4(1.0);
-        let shift = vec2(seed * 89, seed * 53) >> vec2<u32>(u32(mip));
-        for (var i = 0; i < look.z; i++) {
-            let overlay = overlay_of(i);
-            let amount = mix(overlay.amount.x, overlay.amount.y, decay);
-            if amount <= 0.0 {
-                continue;
-            }
-            let index = overlay.look.y;
-            if index / 4 != page {
-                page = index / 4;
-                limits = spots_at(wrap(coarse + shift, SPOTS >> u32(mip)), page, mip);
-            }
-            // 1 heißt: hier nie.
-            let limit = limits[index % 4];
-            if amount < limit || limit > 0.998 {
-                continue;
-            }
-            if overlay.look.x != NONE {
-                ramp = overlay.look.x;
-                level = 1.3 + (hash_with(coarse, 40 + index, seed) - 0.35) * 3.6;
-            } else {
-                level += overlay.amount.z * select(1.0, 1.7, amount * 0.6 >= limit);
-            }
-            if overlay.amount.w >= 0.0 {
-                pbr.material.perceptual_roughness = overlay.amount.w;
-            }
-        }
-
-        if ramp != NONE {
-            pbr.material.metallic = 0.0;
-            pbr.material.base_color = vec4(color_of(ramp, step_of(coarse, level)), 1.0);
-        } else {
-            let color = shaded(base_before, coarse, level, seed);
-            pbr.material.base_color = vec4(color, pbr.material.base_color.a);
-        }
-        pbr.material.emissive =
-            relit(pbr.material.emissive, base_before, pbr.material.base_color.rgb);
+    var seed = 0;
+    var decay = 0.0;
+    @if(VERTEX_UVS_B) {
+        let owner = vec2<i32>(round(in.uv_b));
+        seed = owner.x + owner.y * 211 + 1;
+        // Wie `aged` in Rust.
+        decay = 1.0 - state_of(owner);
+        decay *= decay;
     }
+
+    var level = 0.0;
+    if look.x != NONE {
+        let at = select(coarse, coarse.yx, look.y == 1 && plane.axis != 1);
+        level = (base_at(wrap(at, TILE >> u32(mip)), look.x, mip) * 5.0 - 2.6) * strength_of();
+    }
+
+    var ramp = NONE;
+    var page = NONE;
+    var limits = vec4(1.0);
+    let shift = vec2(seed * 89, seed * 53) >> vec2<u32>(u32(mip));
+    for (var i = 0; i < look.z; i++) {
+        let overlay = overlay_of(i);
+        let amount = mix(overlay.amount.x, overlay.amount.y, decay);
+        if amount <= 0.0 {
+            continue;
+        }
+        let index = overlay.look.y;
+        if index / 4 != page {
+            page = index / 4;
+            limits = spots_at(wrap(coarse + shift, SPOTS >> u32(mip)), page, mip);
+        }
+        // 1 heißt: hier nie.
+        let limit = limits[index % 4];
+        if amount < limit || limit > 0.998 {
+            continue;
+        }
+        if overlay.look.x != NONE {
+            ramp = overlay.look.x;
+            level = 1.3 + (hash_with(coarse, 40 + index, seed) - 0.35) * 3.6;
+        } else {
+            level += overlay.amount.z * select(1.0, 1.7, amount * 0.6 >= limit);
+        }
+        if overlay.amount.w >= 0.0 {
+            pbr.material.perceptual_roughness = overlay.amount.w;
+        }
+    }
+
+    if ramp != NONE {
+        pbr.material.metallic = 0.0;
+        pbr.material.base_color = vec4(color_of(ramp, step_of(coarse, level)), 1.0);
+    } else {
+        let color = shaded(base_before, coarse, level, seed);
+        pbr.material.base_color = vec4(color, pbr.material.base_color.a);
+    }
+    pbr.material.emissive =
+        relit(pbr.material.emissive, base_before, pbr.material.base_color.rgb);
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);

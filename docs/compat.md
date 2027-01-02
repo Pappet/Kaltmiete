@@ -134,6 +134,7 @@ cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron
 cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron             # Di 10:00 in der Bäckerei, um die Stelle bewerben
 cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron             # Mo 08:00 im Gemeindezentrum, gegenüber hängen zwei Jobs aus
 cargo run --release -p city_view -- --scenario scenarios/start/makler.ron                # Di 10:00 im Maklerbüro mit 1.500 €, Haus C kaufen
+cargo run --release -p city_view -- --scenario scenarios/start/eigenes_haus.ron          # Di 09:45 vor Haus C, das dir gehört; mit `M` die leere Wohnung C3 vermieten
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Sa 07:48:50 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
@@ -741,7 +742,8 @@ Fünf Szenen laufen von selbst nacheinander, je 60 s, zusammen etwa sechs
 Minuten. Danach steht die Tabelle im Terminal und in `reports/m3-<commit>.md`
 (nicht im Repository). Ein zweiter Lauf legt eine neue Datei daneben.
 
-**Vorher:** Netzteil anschließen, andere Programme schließen. In den
+**Vorher:** Netzteil anschließen, andere Programme schließen, auch Leisten-Widgets, die
+regelmäßig Werte abfragen (GNOME: `gnome-extensions disable argos@pew.worldwidemann.com`). In den
 Energieeinstellungen Abschalten, Abdunkeln und Sperren des Bildschirms auf
 mindestens zehn Minuten stellen: Das Programm verhindert es nicht, und die
 gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.

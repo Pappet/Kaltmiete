@@ -250,6 +250,7 @@ fn assess(
         let day = now.day() + u64::from(rules.notice_period_days);
         rent::give_notice(world, id, SimTime::at(day, 8, 0), value_milli, now);
     }
+    crate::player::tenants::note_rated(world, id, now);
 }
 
 /// Bisherige wache Zeit unter der Komfortgrenze, über alle Mitglieder summiert,

@@ -5,7 +5,8 @@
 //! ein Stockwerk als Ganzes aus- und eingeblendet werden kann und die Zahl
 //! der Draw-Calls klein bleibt.
 //!
-//! Fenster sind nur hier Löcher in der Wand, mit durchscheinenden Scheiben. Die
+//! Fenster sind nur hier Löcher in der Wand, mit durchscheinenden Scheiben ([`glass_mesh`]);
+//! ihre Rahmen zeichnet `models::windows`. Die
 //! Kollider bleiben dort zu; Taste `G` zeigt deshalb eine volle Wand.
 //!
 //! Beobachtermodus (F2, Empfehlung a): keine Decken und Dächer
@@ -29,12 +30,13 @@ use city_core::PlaceId;
 use city_graybox::lit::{LitFace, drawn_faces, lit_faces};
 use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect, Space};
-use city_materials::SeenAt;
+use city_materials::{SeenAt, Shared};
 use city_scene::floor_name;
 
 use crate::daylight::{LightMode, ShownLight};
 use crate::light::LightMap;
 use crate::skin::{Piece, Skin};
+use crate::wear::{DECOR_ROW, owned, owner};
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -58,6 +60,8 @@ pub enum Look {
     Ground,
     /// Tür (`doors`, kein Teil der Graubox).
     Door,
+    /// Fensterrahmen (`models::windows`, kein Teil der Graubox).
+    Window,
 }
 
 impl Look {
@@ -71,12 +75,14 @@ impl Look {
             Look::Stairs => Color::srgb(0.90, 0.52, 0.20),
             Look::Filler => Color::srgb(0.50, 0.30, 0.32),
             Look::Roof => Color::srgb(0.55, 0.36, 0.30),
-            Look::Glass => Color::srgba(0.55, 0.75, 0.88, 0.25),
+            // Hell und kaum blau; wie dicht, sagt je Ecke [`glass_mesh`].
+            Look::Glass => Color::srgba(0.82, 0.90, 0.93, 0.30),
             Look::Street => Color::srgb(0.24, 0.24, 0.27),
             Look::Sidewalk => Color::srgb(0.60, 0.60, 0.58),
             Look::Courtyard => Color::srgb(0.46, 0.58, 0.36),
             Look::Ground => Color::srgb(0.33, 0.38, 0.30),
             Look::Door => Color::srgb(0.74, 0.52, 0.32),
+            Look::Window => Color::srgb(0.84, 0.80, 0.69),
         }
     }
 
@@ -85,9 +91,9 @@ impl Look {
     }
 
     /// Wirft das Teil Schatten, auch wenn der Schnitt es verbirgt? Scheiben werfen
-    /// nie einen, und Türen stecken in den Wänden.
+    /// nie einen, und Türen und Fensterrahmen stecken in den Wänden.
     const fn keeps_shadow(self) -> bool {
-        !matches!(self, Look::Glass | Look::Door)
+        !matches!(self, Look::Glass | Look::Door | Look::Window)
     }
 }
 
@@ -463,6 +469,28 @@ pub fn segment_enters_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> Option<f32>
     Some(t0)
 }
 
+/// Wie dicht eine Scheibe an ihren Ecken ist, als Anteil am Alphawert von [`Look::Glass`]: unten
+/// links, unten rechts, oben rechts, oben links, von der Seite gesehen, auf die man blickt.
+/// Der helle Schein in der oberen Ecke sieht nach Spiegelung aus und kostet kein Dreieck. Von
+/// draußen spiegelt eine Scheibe am Tag mehr als von drinnen.
+const SHEEN_OUTSIDE: [f32; 4] = [0.35, 0.20, 0.45, 1.0];
+const SHEEN_INSIDE: [f32; 4] = [0.20, 0.12, 0.25, 0.50];
+
+/// Scheiben: wie [`LightMap::faces_mesh`], mit dem Schein als Farbe der Ecken.
+fn glass_mesh(light: &LightMap, faces: &[LitFace]) -> Mesh {
+    let colors: Vec<[f32; 4]> = faces
+        .iter()
+        .flat_map(|face| match face.place {
+            None => SHEEN_OUTSIDE,
+            Some(_) => SHEEN_INSIDE,
+        })
+        .map(|share| [1.0, 1.0, 1.0, share])
+        .collect();
+    light
+        .faces_mesh(faces)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
 /// Erzeugt die Meshes der Graubox. `cut` gibt den Anfangsschnitt vor
 /// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels. Mit
 /// `light` nehmen alle Flächen ihr Umgebungslicht aus der Lichttextur, wie immer im
@@ -527,7 +555,13 @@ pub fn spawn(
                 &city_graybox::spaces(def, layout).0,
                 skin.as_ref(),
             );
-            let faces = faces.iter().map(|(k, f)| (k.clone(), light.faces_mesh(f)));
+            let faces = faces.iter().map(|(k, f)| {
+                let mesh = match k.2 {
+                    Look::Glass => glass_mesh(light, f),
+                    _ => light.faces_mesh(f),
+                };
+                (k.clone(), mesh)
+            });
             // Das Gelände liegt ganz draußen.
             // Von unten sieht es niemand, und die Fläche kostete im Atlas ein Zehntel.
             let sides = city_graybox::Facing::ALL
@@ -590,6 +624,10 @@ pub fn spawn(
             Visibility::Hidden
         };
         triangles += shape.indices().map_or(0, |i| i.len() / 3);
+        let shape = match layered {
+            Some(_) => shape,
+            None => owned(shape, owner(DECOR_ROW, 0)),
+        };
         let bottom = roofs.get(&(part.building.clone(), floor, look)).copied();
         let mut mesh = commands.spawn((
             Name::new(name),
@@ -598,9 +636,14 @@ pub fn spawn(
             part,
             visibility,
         ));
-        if let Some(layered) = layered {
-            mesh.insert(layered);
-        }
+        match layered {
+            Some(layered) => mesh.insert(layered),
+            // Fenster und Räume, die es nur als Block gibt.
+            None => mesh.insert(Shared(match look {
+                Look::Glass => "glass".into(),
+                _ => String::new(),
+            })),
+        };
         if let Some(bottom) = bottom {
             mesh.insert(RoofShadow::new(bottom));
         }
@@ -911,6 +954,29 @@ mod tests {
             }
         }
         assert_eq!(glass, 12);
+    }
+
+    /// Keine Scheibe ist dichter als die alte mit einem Viertel Deckkraft im Mittel, und von
+    /// drinnen sieht man besser hindurch als von draußen.
+    #[test]
+    fn panes_are_clear() {
+        let base = Look::Glass.color().alpha();
+        let mean = |sheen: [f32; 4]| base * sheen.iter().sum::<f32>() / 4.0;
+        assert!(mean(SHEEN_INSIDE) < mean(SHEEN_OUTSIDE) && mean(SHEEN_OUTSIDE) < 0.25);
+        let light = LightMap::new(&mut Assets::default(), []);
+        let face = |place| LitFace {
+            facing: city_graybox::Facing::South,
+            quad: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
+            place,
+        };
+        let mesh = glass_mesh(&light, &[face(None), face(Some(PlaceId(1)))]);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x4(colors)) =
+            mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("Farben fehlen");
+        };
+        let alpha: Vec<f32> = colors.iter().map(|c| c[3]).collect();
+        assert_eq!(alpha, [SHEEN_OUTSIDE, SHEEN_INSIDE].concat());
     }
 
     /// Durch jedes Fenster ist eine Beschriftung zu lesen, durch Brüstung und

@@ -605,7 +605,7 @@ fn schnitt_wirft_schatten() {
             assert_eq!(in_view, cut.shows(part), "{mode:?} {part:?}");
             shown += usize::from(in_view);
             let hidden_caster = !in_view && on && layers.intersects(&sun);
-            let solid = !matches!(part.look, Look::Glass | Look::Door);
+            let solid = !matches!(part.look, Look::Glass | Look::Door | Look::Window);
             let want = mode == LightMode::Day && !in_view && solid;
             assert_eq!(hidden_caster, want, "{mode:?} {part:?}");
             shadows += usize::from(hidden_caster);

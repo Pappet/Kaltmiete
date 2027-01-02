@@ -64,7 +64,7 @@ impl PlayerStartDef {
     /// ersten Befund.
     ///
     /// # Errors
-    /// Unbekanntes oder unmögliches Bedürfnis, Status-Effekt, Ort oder Mahnstand.
+    /// Unbekanntes oder unmögliches Bedürfnis, Status-Effekt, Ort, Haus oder Mahnstand.
     pub fn check(
         &self,
         registry: &Registry,
@@ -105,6 +105,10 @@ impl PlayerStartDef {
         }
         if let Some(unit) = &self.job {
             check_job(registry, district, unit).map_err(|reason| invalid(unit, reason))?;
+        }
+        if let Some(house) = &self.house {
+            self.check_house(registry, district, house)
+                .map_err(|reason| invalid(house, reason))?;
         }
         self.check_arrears(registry, at)
             .map_err(|reason| invalid(&district.id, reason))
@@ -177,6 +181,30 @@ impl PlayerStartDef {
         Ok(())
     }
 
+    /// Er kauft es beim Einzug wie am Aushang: Es muss zu haben sein, und das Geld muss reichen.
+    fn check_house(
+        &self,
+        registry: &Registry,
+        district: &DistrictDef,
+        id: &str,
+    ) -> Result<(), String> {
+        if !district.buildings.iter().any(|b| b.id == id) {
+            return Err(format!("unbekanntes Gebäude im Viertel `{}`", district.id));
+        }
+        let estate = &registry.balance.estate;
+        if estate.building.as_deref() != Some(id) {
+            return Err("dieses Haus steht nicht zum Verkauf (`balance.estate.building`)".into());
+        }
+        let (funds, due) = (
+            registry.balance.player.with(self).balance,
+            estate.due_at_purchase(),
+        );
+        if funds < due {
+            return Err(format!("das Haus kostet beim Einzug {due}, er hat {funds}"));
+        }
+        Ok(())
+    }
+
     fn check_arrears(&self, registry: &Registry, at: SimTime) -> Result<(), String> {
         let Some(arrears) = self.arrears else {
             return self.dunning.map_or(Ok(()), |stage| {
@@ -236,10 +264,11 @@ mod tests {
     fn startwerte_werden_gelesen() {
         let full = parse(
             r#"start: Some("28 10:00"), player: Some((
-                balance: Some(4_000), pantry: Some(1), autopilot: true,
+                balance: Some(200_000), pantry: Some(1), autopilot: true,
                 needs: {"hunger": 30.5}, status: {"cold": 0.6},
                 arrears: Some(45_000), dunning: Some(Terminated), place: Some("bakery_shop"),
                 till: Some("bakery_counter_1"), job: Some("bakery"),
+                house: Some("house_c"),
             ))"#,
         );
         full.apply(&mut content()).unwrap();
@@ -271,6 +300,18 @@ mod tests {
             (friday, r#"(job: Some("mond"))"#, "unbekannte Einheit"),
             (friday, r#"(job: Some("kiosk"))"#, "keine offene Stelle"),
             (friday, r#"(job: Some("a_flat_1"))"#, "keine offene Stelle"),
+            (friday, r#"(house: Some("mond"))"#, "unbekanntes Gebäude"),
+            (friday, r#"(house: Some("house_a"))"#, "nicht zum Verkauf"),
+            (
+                friday,
+                r#"(house: Some("house_c"), balance: Some(131_999))"#,
+                "kostet beim Einzug 1320,00 €, er hat 1319,99 €",
+            ),
+            (
+                friday,
+                r#"(house: Some("house_c"), balance: Some(132_000))"#,
+                "",
+            ),
             (friday, r#"(till: Some("mond"))"#, "unbekanntes Objekt"),
             (friday, r#"(till: Some("kiosk_display_1"))"#, "keine Kasse"),
             (
