@@ -119,6 +119,11 @@ pub struct LayeredExt {
     palette: Handle<Image>,
     #[texture(105, dimension = "2d_array", sample_type = "u_int")]
     atlas: Handle<Image>,
+    #[texture(106, dimension = "3d")]
+    #[sampler(107)]
+    field: Option<Handle<Image>>,
+    #[texture(108)]
+    field_grids: Option<Handle<Image>>,
     /// Die Texel stehen fertig im Atlas.
     baked: bool,
 }
@@ -127,11 +132,15 @@ pub struct LayeredExt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LayeredKey {
     baked: bool,
+    field: bool,
 }
 
 impl From<&LayeredExt> for LayeredKey {
     fn from(ext: &LayeredExt) -> Self {
-        Self { baked: ext.baked }
+        Self {
+            baked: ext.baked,
+            field: ext.field.is_some(),
+        }
     }
 }
 
@@ -146,10 +155,13 @@ impl MaterialExtension for LayeredExt {
         _: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        if key.bind_group_data.baked
-            && let Some(fragment) = &mut descriptor.fragment
-        {
-            fragment.shader_defs.push("BAKED".into());
+        if let Some(fragment) = &mut descriptor.fragment {
+            if key.bind_group_data.baked {
+                fragment.shader_defs.push("BAKED".into());
+            }
+            if key.bind_group_data.field {
+                fragment.shader_defs.push("FIELD".into());
+            }
         }
         Ok(())
     }
@@ -217,6 +229,18 @@ pub struct Source {
     pub zone: Zone,
 }
 
+/// Licht je Ort statt je Raum (Notiz 0101, Messprobe): Es verteilt das Licht, das die
+/// Lichttextur einem Raum gibt, auf seine Messpunkte.
+#[derive(Clone, Debug)]
+pub struct LightField {
+    /// 3D-Textur, je Raum ein Gitter: X und Z der Welt liegen in X und Y, die Höhe in Z, dort
+    /// sechs Richtungen übereinander (−X +X −Y +Y −Z +Z). Werte als Wurzel, 1 heißt 4-fach.
+    pub light: Handle<Image>,
+    /// Eine Spalte je Raum wie in der Lichttextur, drei Zeilen: erster Messpunkt und Abstand
+    /// in Metern, erstes Texel, Messpunkte je Achse.
+    pub grids: Handle<Image>,
+}
+
 /// Definitionen und die daraus gebauten Texturen.
 #[derive(Resource)]
 pub struct Materials {
@@ -227,6 +251,7 @@ pub struct Materials {
     states: Handle<Image>,
     spots: Handle<Image>,
     atlas: Handle<Image>,
+    field: Option<LightField>,
     pages: Pages,
     orders: Vec<Order>,
     /// Geteilte Materialien fertiger Flächen, je Baufläche und bisherigem Material.
@@ -246,6 +271,7 @@ pub struct LayeredMaterialPlugin(pub MaterialsDef);
 impl Plugin for LayeredMaterialPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library!(app, "grid.wesl");
+        load_shader_library!(app, "field.wesl");
         load_shader_library!(app, "layers.wesl");
         embedded_asset!(app, "layered.wesl");
         bake::build(app);
@@ -369,11 +395,18 @@ impl Materials {
                 },
                 32,
             )),
+            field: None,
             pages: Pages::default(),
             orders: Vec::new(),
             shared: BTreeMap::new(),
             def,
         }
+    }
+
+    /// Ab jetzt lesen neue Materialien ihr Licht aus `field`. Das muss vor dem ersten Bild
+    /// geschehen, fertige Materialien bleiben, wie sie sind.
+    pub fn set_light_field(&mut self, field: LightField) {
+        self.field = Some(field);
     }
 
     /// Setzt den Zustand (1 = gut, 0 = verfallen) aller Dinge mit [`Shared`], je Zeile gleich
@@ -416,6 +449,8 @@ impl Materials {
                 noise: self.noise.clone(),
                 palette: self.palette.clone(),
                 atlas: self.atlas.clone(),
+                field: self.field.as_ref().map(|f| f.light.clone()),
+                field_grids: self.field.as_ref().map(|f| f.grids.clone()),
                 baked,
             },
         }

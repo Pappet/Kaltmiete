@@ -8,11 +8,14 @@ use std::collections::BTreeMap;
 
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::image::Image;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline,
+};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor,
-    TextureViewDimension,
+    AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
 use bevy::shader::ShaderRef;
 use city_content::materials::{MAX_OVERLAYS, MaterialsDef, Noise};
@@ -70,8 +73,9 @@ impl PropParams {
 
 /// Erweiterung von [`StandardMaterial`] um Auflagen und Maserung.
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+#[bind_group_data(PropKey)]
 #[data(50, PropParams, binding_array(101))]
-#[bindless(index_table(range(50..55), binding(100)))]
+#[bindless(index_table(range(50..58), binding(100)))]
 pub struct PropExt {
     params: PropParams,
     #[texture(51, dimension = "2d_array")]
@@ -82,6 +86,25 @@ pub struct PropExt {
     palette: Handle<Image>,
     #[texture(54)]
     states: Handle<Image>,
+    #[texture(55, dimension = "3d")]
+    #[sampler(56)]
+    field: Option<Handle<Image>>,
+    #[texture(57)]
+    field_grids: Option<Handle<Image>>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PropKey {
+    field: bool,
+}
+
+impl From<&PropExt> for PropKey {
+    fn from(ext: &PropExt) -> Self {
+        Self {
+            field: ext.field.is_some(),
+        }
+    }
 }
 
 impl From<&PropExt> for PropParams {
@@ -93,6 +116,20 @@ impl From<&PropExt> for PropParams {
 impl MaterialExtension for PropExt {
     fn fragment_shader() -> ShaderRef {
         "embedded://city_materials/props.wesl".into()
+    }
+
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.field
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("FIELD".into());
+        }
+        Ok(())
     }
 }
 
@@ -215,6 +252,8 @@ pub fn dress_shared(
                     spots: materials.spots.clone(),
                     palette: materials.palette.clone(),
                     states: materials.states.clone(),
+                    field: materials.field.as_ref().map(|f| f.light.clone()),
+                    field_grids: materials.field.as_ref().map(|f| f.grids.clone()),
                 },
             })
         });

@@ -827,7 +827,7 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     (start, models): (Res<Start>, Option<Res<ModelSet>>),
-    skins: Option<Res<city_materials::Materials>>,
+    mut skins: Option<ResMut<city_materials::Materials>>,
     content: Res<Content>,
 ) {
     let reg = &content.registry;
@@ -844,11 +844,16 @@ fn setup(
         let sources = skin::sources(def, layout, &gb, &spaces, &furnishing, known);
         commands.spawn_batch(sources.into_iter().map(|s| (s, Transform::default())));
     }
+    let field_lamps = light::field::lamps(&furnishing);
     commands.insert_resource(furniture::Furniture(furnishing));
     commands.insert_resource(sight::Sight::new(def, layout, &gb));
     let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
     let lamps = models.iter().flat_map(|m| m.lamps());
     let light = light::LightMap::with_lamps(&mut images, rooms.iter().map(|r| r.place), lamps);
+    if let Some(skins) = skins.as_mut().filter(|_| start.args.field) {
+        let field = light::field::build(&spaces, &field_lamps, &light);
+        skins.set_light_field(field.upload(&mut images));
+    }
     let cut = graybox::spawn(
         &mut commands,
         &mut meshes,

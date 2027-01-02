@@ -34,6 +34,7 @@ use city_graybox::lit::{Facing, LitFace};
 
 use crate::graybox::{self, Cuboid};
 
+pub mod field;
 pub mod figure;
 
 /// Farbe des Umgebungslichts.
@@ -148,7 +149,7 @@ impl LightMap {
     }
 
     /// Spalte eines Orts; Außenzonen und Unbekanntes sind draußen.
-    fn column(&self, place: Option<PlaceId>) -> u32 {
+    pub fn column(&self, place: Option<PlaceId>) -> u32 {
         place
             .and_then(|p| self.columns.get(&p))
             .copied()
@@ -158,6 +159,11 @@ impl LightMap {
     /// Orte mit eigener Spalte; `None` ist draußen.
     pub fn places(&self) -> impl Iterator<Item = Option<PlaceId>> {
         std::iter::once(None).chain(self.columns.keys().copied().map(Some))
+    }
+
+    /// Anzahl der Spalten samt der für draußen.
+    pub fn width(&self) -> usize {
+        self.columns.len() + 1
     }
 
     /// `place`, wenn er eine eigene Spalte hat, sonst `None` für draußen.

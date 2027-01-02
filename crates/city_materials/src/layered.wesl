@@ -6,13 +6,43 @@ import bevy_pbr::render::{
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
 import super::grid::{TEXELS, NONE, plane_of, uv_on, mip_of, step_of, shaded, relit};
+@if(FIELD)
+import super::field::{Grid, field_at, field_column, field_light, field_side};
 import super::layers::{params, look_at, FIRST_OVERLAY};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var palette: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var atlas: texture_2d_array<u32>;
+@if(FIELD) {
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var field: texture_3d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var field_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var field_grids: texture_2d<f32>;
+}
 
 fn color_of(slot: i32, step: i32) -> vec3<f32> {
     return textureLoad(palette, vec2(step, i32(params.slots[slot].x)), 0).rgb;
+}
+
+// Licht an `p` für die Blickrichtung `n`, im Raum zur Spalte `u` der Lichttextur.
+@if(FIELD)
+fn field_of(u: f32, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let column = field_column(u, textureDimensions(field_grids).x);
+    let grid = Grid(
+        textureLoad(field_grids, vec2(column, 0), 0),
+        textureLoad(field_grids, vec2(column, 1), 0),
+        textureLoad(field_grids, vec2(column, 2), 0),
+    );
+    let at = field_at(grid, p, n);
+    let size = vec3<f32>(textureDimensions(field));
+    var sum = vec3(0.0);
+    for (var axis = 0; axis < 3; axis++) {
+        // Gerade Flächen brauchen nur eine Richtung.
+        let weight = n[axis] * n[axis];
+        if weight > 0.001 {
+            let uvw = (at + field_side(grid, axis, n[axis])) / size;
+            sum += weight * field_light(textureSampleLevel(field, field_sampler, uvw, 0.0).rgb);
+        }
+    }
+    return sum;
 }
 
 @fragment
@@ -56,6 +86,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     }
     pbr.material.emissive = relit(pbr.material.emissive, base_before, pbr.material.base_color.rgb);
+    @if(FIELD) {
+        let light = field_of(in.uv.x, in.world_position.xyz, normalize(pbr.world_normal));
+        pbr.material.emissive = vec4(pbr.material.emissive.rgb * light, pbr.material.emissive.a);
+    }
 
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);

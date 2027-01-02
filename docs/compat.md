@@ -749,6 +749,10 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   Übersicht 12:00, Übersicht 08:00 und Treppenhaus 08:00 in First-Person, je mit
   Tageslicht und mit festem Licht, zusammen etwa zwölf Minuten. Sie zählen nicht fürs
   Gate. Der Kopf der Tabelle nennt das Licht.
+- **Lichtfeld (Notiz 0101):** `--messen feld` (oder `--messen 60 feld`) misst stattdessen die vier
+  Gate-Szenen je zweimal, ohne und gleich danach mit Lichtfeld, zusammen etwa zehn Minuten. Eine
+  eigene Tabelle nennt die Mehrkosten je Bild und ob sie unter 0,5 ms bleiben. `--lichtfeld`
+  zeigt dasselbe Licht im Spiel, am besten nachts in einem Flur.
 - **Ziel:** 1-%-Tief mindestens 55 FPS in den vier Gate-Szenen. Das 1-%-Tief ist
   das Mittel der langsamsten 1 % aller Bilder.
 - **Bedingungen:** Release, mindestens 1920 × 1080, MSAA 4, Schatten, volle 60 s.
