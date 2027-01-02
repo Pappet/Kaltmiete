@@ -740,7 +740,15 @@ cargo run --release -p city_view --features lod0-hook -- --messen
 
 Fünf Szenen laufen von selbst nacheinander, je 60 s, zusammen etwa sechs
 Minuten. Danach steht die Tabelle im Terminal und in `reports/m3-<commit>.md`
-(nicht im Repository). Ein zweiter Lauf legt eine neue Datei daneben.
+(nicht im Repository), daneben alle Bildzeiten in `reports/m3-<commit>.json`. Eine zweite
+Messung legt neue Dateien daneben.
+
+| Frage | Befehl (nach `cargo run --release -p city_view --features lod0-hook --`) | Dauer |
+| --- | --- | --- |
+| Ist das Ziel erreicht? | `--messen` | 6 Minuten |
+| Wie stark schwanken die Werte? | `--messen --laeufe 3` | 18 Minuten |
+| Was kostet eine Änderung? | `--messen --laeufe 3 --gegen reports/m3-<alter commit>.json` | 18 Minuten |
+| Was kostet auf der Grafikkarte wie viel? | `--messen gpu` | 6 Minuten |
 
 **Vorher:** Netzteil anschließen, andere Programme schließen, auch Leisten-Widgets, die
 regelmäßig Werte abfragen (GNOME: `gnome-extensions disable argos@pew.worldwidemann.com`). In den
@@ -765,14 +773,34 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   Gate-Szenen je zweimal, ohne und gleich danach mit Lichtfeld, zusammen etwa zehn Minuten. Eine
   eigene Tabelle nennt die Mehrkosten je Bild und ob sie unter 0,5 ms bleiben. `--lichtfeld`
   zeigt dasselbe Licht im Spiel, am besten nachts in einem Flur.
+- **Mehrere Läufe:** `--laeufe N` (bis 9) misst alle Szenen N-mal, in der Reihenfolge 1 bis 5 und
+  dann wieder von vorn, damit ein warm werdender Rechner alle gleich trifft. Der Bericht enthält
+  jeden Lauf ganz und am Ende je Szene den mittleren Lauf mit dem besten und schlechtesten,
+  in ms. Fürs Gate muss jeder Lauf das Ziel schaffen.
+- **Vergleich:** `--gegen DATEI` nimmt die JSON-Datei einer früheren Messung und nennt am Ende je
+  Szene den Unterschied in ms für Mittel, Median und 1-%-Tief (plus heißt langsamer). Die
+  Streuung daneben kommt aus den Läufen; ohne mehrere Läufe auf mindestens einer Seite ist
+  sie unbekannt. Galten andere Bedingungen (Auflösung, Grafikkarte, Modelle), steht das
+  darüber. Eine falsche Datei fällt vor der ersten Szene auf.
+- **Eine Warnschwelle gibt es noch nicht** (Issue #369): Sie kommt aus drei Läufen desselben
+  Commits auf dem Notebook, mit dem zweiten Befehl der Tabelle oben.
+- **Zeit der Grafikkarte (Issue #368):** `--messen gpu` (auch `--messen 60 gpu` und
+  `--messen feld gpu`) nennt je Szene, wie lange die Grafikkarte an jedem Durchgang rechnet, im
+  Mittel und 99 %, und die Summe neben der Bildzeit. Liegt die Summe nahe an der Bildzeit, bremst
+  die Grafikkarte. Die Abfragen kosten selbst etwas, deshalb zählt die Messung nicht fürs Gate,
+  und der Bericht heißt `m3-…-gpu.md`. Kann der Treiber keine Zeitabfragen, fehlt nur die Tabelle.
+- **JSON:** Kopf wie im Bericht, je Lauf und Szene das Ergebnis, jede Bildzeit (`frames_us`), die
+  Wartezeit auf ein freies Bild (`waits_us`, `null` wenn unbekannt), beide in Mikrosekunden, und
+  die tatsächliche Bildausgabe (`present`).
 - **Ziel:** 1-%-Tief mindestens 55 FPS in den vier Gate-Szenen. Das 1-%-Tief ist
   das Mittel der langsamsten 1 % aller Bilder.
 - **Bedingungen:** Release, mindestens 1920 × 1080, MSAA 4, Schatten, volle 60 s.
   Weicht etwas davon ab, steht „zählt nicht“ in der Tabelle. Ohne `--size` läuft
   die Messung im Vollbild in nativer Auflösung, auch ohne Fokus ungedrosselt.
-- **VSync** ist nur als „aus“ angefordert. Bevy sagt nicht, ob der Treiber das
-  kann. Kann er es nicht, werden die Zahlen schlechter, nie besser. Die Tabelle
-  vermerkt dann „am Bildtakt begrenzt“, wenn das Mittel an der Bildwiederholrate
+- **VSync** ist als „aus“ angefordert. Die Zeile **Bildausgabe** im Kopf nennt, was der Treiber
+  daraus macht: „sofort (Immediate)“ und „Mailbox“ bremsen nicht, „Fifo“ heißt, VSync ist doch
+  an. Dann werden die Zahlen schlechter, nie besser, und die Tabelle
+  vermerkt „am Bildtakt begrenzt“, wenn das Mittel an der Bildwiederholrate
   liegt und diese bekannt ist.
 - `--size 1920x1080` misst in einem Fenster mit so vielen echten Pixeln, für
   den Fall, dass die native Auflösung zu viel ist.
@@ -849,8 +877,10 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   Tabelle. Andere Tasten und die Maus wirken nicht.
 - Stürzt eine Szene ab, laufen die übrigen weiter. Die Meldung steht im Terminal,
   in der Tabelle „nicht gemessen“.
-- Exit-Code 0, wenn alle Gate-Szenen gültig gemessen sind, auch bei verfehltem
-  Ziel, sonst 1.
+- **Exit-Code:** 0, wenn alle Gate-Szenen gültig gemessen sind, in jedem Lauf. 4, wenn dabei
+  eine das Ziel verfehlt; zählt die Messung nicht fürs Gate (Probe, `gpu`, Graubox), bleibt es
+  bei 0. 1, wenn eine Gate-Szene fehlt oder ungültig ist. 2 bei falschen Optionen oder einer
+  falschen Datei hinter `--gegen`.
 - Ohne das Feature `lod0-hook` entfällt nur die letzte Szene.
 - Die Tabelle nennt Grafikkarte und Treiber, aber weder Rechner noch Nutzer noch
   Pfade.

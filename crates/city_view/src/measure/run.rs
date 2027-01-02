@@ -10,12 +10,13 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
+use bevy::diagnostic::DiagnosticsStore;
 use bevy::ecs::system::NonSendMarker;
 use bevy::input::InputSystems;
 use bevy::input::keyboard::Key;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
-use bevy::render::renderer::RenderAdapterInfo;
+use bevy::render::renderer::{RenderAdapter, RenderAdapterInfo};
 use bevy::window::{
     Monitor, MonitorSelection, OnMonitor, PresentMode, PrimaryWindow, WindowCloseRequested,
     WindowFocused, WindowMode, WindowOccluded, WindowResolution,
@@ -26,6 +27,9 @@ use city_physics::prelude::walk::WalkState;
 use city_sim::SimWorld;
 
 use super::drawn::{self, Counting, Drawing};
+use super::gpu::{self, GpuSums};
+use super::present::{self, Drivers};
+use super::record::micros;
 use super::rhythm::{self, Began, Timed};
 use super::slow::{self, Cause, SlowFrame, Slowest, Tracing};
 use super::{Invalid, SceneResult, SceneView, ShownDecor, ShownFigures, ShownModels};
@@ -326,6 +330,10 @@ impl Run {
             slow: self.slow.list().to_vec(),
             long: None,
             drawing: None,
+            present: None,
+            gpu_times: None,
+            frames_us: self.timed.iter().map(|t| micros(t.ms)).collect(),
+            waits_us: self.timed.iter().map(|t| t.wait_ms.map(micros)).collect(),
         })
     }
 }
@@ -419,6 +427,9 @@ struct Session {
     refused: u32,
     out: PathBuf,
     drawing: Option<Drawing>,
+    present: Option<String>,
+    /// Nur mit `--messen gpu`.
+    gpu: Option<GpuSums>,
     /// Das Programm endet schon.
     over: bool,
 }
@@ -440,6 +451,8 @@ impl Plugin for MeasurePlugin {
                 refused: self.refused,
                 out: out.clone(),
                 drawing: None,
+                present: None,
+                gpu: self.measure.gpu.then(GpuSums::default),
                 over: false,
             })
             .add_systems(Startup, start)
@@ -448,6 +461,13 @@ impl Plugin for MeasurePlugin {
         cost::time_animation(app);
         slow::plugin(app);
         drawn::plugin(app);
+        if self.measure.gpu {
+            gpu::plugin(app);
+        }
+    }
+
+    fn finish(&self, app: &mut App) {
+        present::finish(app);
     }
 }
 
@@ -500,13 +520,21 @@ fn request_size(window: Entity, (width, height): (u32, u32)) -> Option<(u32, u32
     })
 }
 
+/// Angaben zur Grafikkarte; ohne sie fehlen nur Zeilen im Bericht.
+type Graphics<'w> = (
+    Option<Res<'w, RenderAdapterInfo>>,
+    Option<Res<'w, RenderAdapter>>,
+    Option<Res<'w, Drivers>>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn drive(
     _main_thread: NonSendMarker,
     time: Res<Time<Real>>,
     spent: Res<TickSpent>,
     scene: Res<CurrentScene>,
-    adapter: Option<Res<RenderAdapterInfo>>,
+    (adapter, card, drivers): Graphics,
+    gpu_store: Option<Res<DiagnosticsStore>>,
     (models, furniture, doors): (Res<ModelSet>, Option<Res<Furniture>>, Option<Res<Doors>>),
     (figures, mut tracing, counting): (FigureCost, Tracing, Counting),
     window: MainWindow,
@@ -552,12 +580,23 @@ fn drive(
     if let Some(drawing) = counting.frame(session.run.counts_drawing()) {
         session.drawing = Some(drawing);
     }
+    if session.run.counts_drawing()
+        && let (Some(drivers), Some(card)) = (drivers, card)
+    {
+        session.present = present::mode(id, &drivers, &card);
+    }
+    let counts = matches!(session.run.phase, Phase::Measuring(_));
+    if let (Some(sums), Some(store)) = (&mut session.gpu, gpu_store) {
+        sums.take(&store, counts);
+    }
     let Some(mut result) = session.run.result() else {
         return;
     };
     session.over = true;
     result.refused = session.refused;
     result.drawing = session.drawing.take();
+    result.present = session.present.take();
+    result.gpu_times = session.gpu.as_ref().and_then(GpuSums::result);
     let timed = &session.run.timed;
     let began = timed.last().and_then(|last| began(&time, last.at));
     result.long = rhythm::study(timed, began.unwrap_or_default());
@@ -1078,6 +1117,9 @@ mod tests {
                 seconds: 60,
                 daylight: false,
                 field: false,
+                gpu: false,
+                runs: 1,
+                against: None,
                 size,
                 scene: None,
             };
@@ -1104,6 +1146,9 @@ mod tests {
             seconds: 1,
             daylight: false,
             field: false,
+            gpu: false,
+            runs: 1,
+            against: None,
             size: None,
             scene: Some((&SCENES[4], PathBuf::new())),
         };
@@ -1146,6 +1191,9 @@ mod tests {
                     seconds: 1,
                     daylight: false,
                     field: false,
+                    gpu: false,
+                    runs: 1,
+                    against: None,
                     size: Some(SIZE),
                     scene: Some((&SCENES[0], out.clone())),
                 },

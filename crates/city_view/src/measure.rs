@@ -3,7 +3,10 @@
 //! 1-%-Tief mindestens 55 FPS).
 
 mod drawn;
+mod gpu;
 pub mod parent;
+mod present;
+mod record;
 mod rhythm;
 pub mod run;
 mod slow;
@@ -17,6 +20,7 @@ use crate::args::{Args, START_DAY};
 use crate::daylight::LightMode::{self, Day, Fixed};
 use crate::frames::FrameStats;
 use drawn::Drawing;
+use gpu::GpuTimes;
 use rhythm::LongFrames;
 use slow::SlowFrame;
 
@@ -303,6 +307,14 @@ pub struct SceneResult {
     pub long: Option<LongFrames>,
     /// Was die Grafikkarte zu zeichnen hat, beim Einlaufen gezählt.
     pub drawing: Option<Drawing>,
+    /// Wie die Bilder ins Fenster kommen ([`present`]); `None`, wenn es unbekannt ist.
+    pub present: Option<String>,
+    /// Zeiten der Grafikkarte, nur mit `--messen gpu` und wenn sie welche liefert.
+    pub gpu_times: Option<GpuTimes>,
+    /// Alle Bilder des Messfensters in ihrer Reihenfolge: Dauer und darin das Warten auf ein
+    /// freies Bild, soweit es sich zuordnen ließ (Mikrosekunden).
+    pub frames_us: Vec<u32>,
+    pub waits_us: Vec<Option<u32>>,
 }
 
 /// Welche Figuren im Bild waren und was sie kosteten, außer den Dateien im Mittel über
