@@ -21,7 +21,8 @@ use crate::maintenance::{
     DefectId, Defects, MaintenanceEventKind, MaintenanceEvents, RequeueCause, UnitIndex, UnitKey,
 };
 use crate::objects::{ObjectIndex, ObjectState, SmartObject};
-use crate::player::{estate::repair, gig};
+use crate::player::estate::{bills, repair};
+use crate::player::gig;
 use crate::scheduler::AgentIndex;
 use bevy_ecs::prelude::*;
 use city_content::{Interaction, Registry, RoleDef};
@@ -552,6 +553,8 @@ pub enum OrderError {
     NoCraftBusiness,
     NoPrice,
     InsufficientFunds,
+    /// Eine Rechnung des Spielers ist überfällig (Notiz 0097).
+    Overdue,
 }
 
 /// Vergibt einen Auftrag (Eigentümer-Regel oder `Order`-Schritt, 6.3):
@@ -561,6 +564,17 @@ pub enum OrderError {
 pub fn place_order(
     world: &mut World,
     req: OrderRequest,
+    now: SimTime,
+) -> Result<JobId, OrderError> {
+    place_order_with(world, req, false, now)
+}
+
+/// [`place_order`]; mit `credit` darf der Spieler auch ohne das Geld bestellen
+/// (`player::estate::bills`).
+pub(crate) fn place_order_with(
+    world: &mut World,
+    req: OrderRequest,
+    credit: bool,
     now: SimTime,
 ) -> Result<JobId, OrderError> {
     let entity = *world
@@ -604,9 +618,8 @@ pub fn place_order(
         .ok_or(OrderError::InsufficientFunds)?;
     let committed = world.resource::<CraftJobs>().committed(&req.payer);
     let committed = committed + gig::reserved(world, &req.payer);
-    if balance - committed < quote.price.total() {
-        return Err(OrderError::InsufficientFunds);
-    }
+    let free = balance - committed;
+    bills::check(world, &req.payer, (free, quote.price.total()), credit)?;
     let unit = {
         let units = world.resource::<UnitIndex>();
         units.unit_of(place).and_then(|nr| units.key(nr)).cloned()
@@ -1004,6 +1017,11 @@ pub(crate) fn outside_repairs(world: &mut World, now: SimTime) {
 /// Deckung ist bei der Vergabe geprüft und reserviert (O20).
 fn settle_repair(world: &mut World, job: &Job, now: SimTime) {
     let total = job.price.total();
+    if bills::issue(world, job, now) {
+        let counters = &mut world.resource_mut::<CraftJobs>().into_inner().counters;
+        *counters.cost_by_payer.entry(job.payer.clone()).or_default() += total;
+        return;
+    }
     let booked = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
         let mut log = world.resource_mut::<Bookings>();
         post(
@@ -1167,9 +1185,11 @@ pub fn job_places(world: &World, agent: AgentId) -> Vec<PlaceId> {
     let places = world.resource::<crate::ai::PlaceIndex>();
     let unit = |place| places.places_in_unit(place);
     let mut all = commission_place(world, agent).map_or_else(Vec::new, unit);
-    // Was er im eigenen Haus selbst repariert (Notiz 0097).
-    if let Some(place) = repair::own_place(world, agent) {
-        all.extend(unit(place));
+    // Was er im eigenen Haus selbst repariert, und seine leeren Wohnungen (Notiz 0097).
+    let own = repair::own_place(world, agent).map_or_else(Vec::new, unit);
+    let empty = repair::empty_flats(world, agent);
+    if !own.is_empty() || !empty.is_empty() {
+        all.extend(own.into_iter().chain(empty));
         all.sort_unstable();
         all.dedup();
     }

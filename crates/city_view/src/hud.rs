@@ -8,8 +8,8 @@
 //!   und Tempo, oben in der Mitte der Kompass (`compass`) und darunter ([`TopColumn`]),
 //!   warum es nicht weitergeht, und die Einblendung bei neuer Post, oben rechts die Werte
 //!   für die Fehlersuche (Taste `F7`), unten links die Tasten (`H`), unten rechts der
-//!   Bewohner im Blick (`inspect`). Mit Spieler liegen das offene Postfach (`post_hud`) und
-//!   der Kasten zum Warten und Schlafen (`lapse_hud`) am Platz der Werte.
+//!   Bewohner im Blick (`inspect`). Mit Spieler liegen das offene Postfach (`post_hud`), die
+//!   Vermietung (`letting_hud`) und der Kasten zum Warten und Schlafen (`lapse_hud`) am Platz der Werte.
 //! - Werte und Tastenliste sind anfangs zu. Aufnahmen ohne Spieler zeigen die Werte ohne
 //!   Bildrate und Festhänger; mit Spieler stehen die Zahlen zur Fehlersuche nur hinter
 //!   `F7`. Tasten zeigt keine Aufnahme. Den Wortlaut der Werte gibt
@@ -37,6 +37,7 @@ use crate::frames::FrameTimes;
 use crate::graybox::{Occluders, ViewCut};
 use crate::lapse::{Resting, settle};
 use crate::lapse_text;
+use crate::letting::Lettings;
 use crate::menu::{KEY_ROW, Menu};
 use crate::player::ViewMode;
 use crate::post::Post;
@@ -95,7 +96,7 @@ pub const ACT_KEYS: [(&str, &str); 4] = [
     ("E Q", "beginnen, Türen, Licht · wählen"),
     ("I V", "Tasche · ablegen, halten zeigt wo"),
     ("F", "abbrechen, Ware zurücklegen"),
-    ("P", "Postfach, Mangel melden"),
+    ("P M", "Postfach · Vermietung im Haus"),
 ];
 
 /// Text unten links: zu nur das Nötigste, offen die ganze Liste. Wer spielt, liest dort, womit er
@@ -534,7 +535,8 @@ pub struct HudBoxes(pub Vec<Rect>);
 /// Stockwerk steht, höchstens [`LABEL_RANGE`] entfernt ist und zwischen
 /// Kamera und Kopf keine gezeigte Box der Graubox liegt. Überlappt sie eine
 /// nähere, rückt sie nach oben. Läge sie dann hinter einem Kasten der Anzeige
-/// ([`HudBoxes`]), fehlt sie: Ihr Text schimmerte durch.
+/// ([`HudBoxes`]), fehlt sie: Ihr Text schimmerte durch. Sie fehlt auch, wenn
+/// oben kein Platz mehr ist.
 #[allow(clippy::too_many_arguments)]
 pub fn place_labels(
     scene: Res<CurrentScene>,
@@ -604,10 +606,7 @@ pub fn place_labels(
             name.clone_into(&mut text.0);
         }
         let size = computed.size() * computed.inverse_scale_factor();
-        let mut rect = Rect::from_corners(
-            Vec2::new(p.x - size.x / 2.0, p.y - size.y),
-            Vec2::new(p.x + size.x / 2.0, p.y),
-        );
+        let mut rect = label_rect(p, size, viewport);
         for _ in 0..6 {
             if !placed.iter().any(|r| !r.intersect(rect).is_empty()) {
                 break;
@@ -615,7 +614,8 @@ pub fn place_labels(
             rect.min.y -= size.y + 1.0;
             rect.max.y -= size.y + 1.0;
         }
-        if boxes.iter().any(|b| !b.intersect(rect).is_empty()) {
+        let above = rect.min.y < 0.0;
+        if above || boxes.iter().any(|b| !b.intersect(rect).is_empty()) {
             continue;
         }
         shown.insert(v.agent);
@@ -678,6 +678,14 @@ fn state_text(clock: &Clockwork, cut: Option<&ViewCut>, stuck: u64) -> String {
     lines.join("\n")
 }
 
+/// Platz einer Beschriftung von `size` Pixeln mittig über dem Bildpunkt `p`. Am Rand des Bilds
+/// (`viewport`) rückt sie ganz hinein; ist es schmaler als sie, zählt ihr Anfang.
+pub fn label_rect(p: Vec2, size: Vec2, viewport: Vec2) -> Rect {
+    let at = Vec2::new(p.x - size.x / 2.0, p.y - size.y);
+    let at = at.min(viewport - size).max(Vec2::ZERO);
+    Rect::from_corners(at, at + size)
+}
+
 /// Setzt die Bildposition nur bei Änderung, sonst ordnete Bevy die Anzeige in jedem Frame neu.
 pub fn set_position(node: &mut Mut<Node>, at: Vec2) {
     let (left, top) = (px(at.x), px(at.y));
@@ -734,7 +742,7 @@ fn update_values(
     time: Res<Time<Real>>,
     (scene, clock, panels): (Res<CurrentScene>, Res<Clockwork>, Res<Panels>),
     (sim, content): (Res<Sim>, Res<Content>),
-    doing: Option<Res<Doing>>,
+    (doing, lettings): (Option<Res<Doing>>, Option<Res<Lettings>>),
     (post, resting): (Option<Res<Post>>, Option<Res<Resting>>),
     mut fps: ResMut<RecentFps>,
     mut values: Query<(&mut Text, &mut Visibility), With<ValuesText>>,
@@ -749,8 +757,10 @@ fn update_values(
     };
     // Bilder mit Spieler zeigen, was er im Spiel sieht.
     let now = values_text(panels.values, clock.held && doing.is_none(), data);
-    // Dort liegen auch das Postfach und der Wecker.
-    let covered = post.is_some_and(|p| p.open) || resting.is_some_and(|r| r.panel.is_some());
+    // Dort liegen auch das Postfach, die Vermietung und der Wecker.
+    let covered = post.is_some_and(|p| p.open)
+        || lettings.is_some_and(|l| l.open)
+        || resting.is_some_and(|r| r.panel.is_some());
     let now = now.filter(|_| !covered);
     for (mut text, mut vis) in &mut values {
         let Some(now) = &now else {
@@ -1046,6 +1056,36 @@ pub(crate) mod tests {
             // Der Text ist trotzdem gesetzt, sonst stimmte seine Größe nicht.
             assert_eq!(world.get::<Text>(label).unwrap().0, v.label);
             assert_stands_still(&mut world, label, place_labels);
+        }
+    }
+
+    /// Am Bildrand rückt ein Schild ganz ins Bild, und Möbel-Beschriftungen erfahren von seinem
+    /// Platz dort.
+    #[test]
+    fn labels_stay_in_the_picture() {
+        let v = crate::agents::tests::visual(None, 0, 0.0);
+        let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
+        let anchor = foot + Vec3::Y * (crate::agents::capsule_top(&v) + 0.25);
+        let size = Vec2::new(100.0, 18.0);
+        // So weit neben der Bildmitte (in Metern) liegt der Anker knapp vor dem Rand.
+        for (x, y, min) in [
+            (0.0, 0.0, Vec2::new(590.0, 342.0)),
+            (-2.48, 0.0, Vec2::new(0.0, 342.0)),
+            (2.48, 0.0, Vec2::new(1180.0, 342.0)),
+            (-2.48, 2.48, Vec2::ZERO),
+        ] {
+            let eye = anchor + Vec3::new(-x, -y, 6.0);
+            let at = Transform::from_translation(eye);
+            let (mut world, label) = labelled(&v, Figures::default(), at, anchor, size);
+            world.run_system_cached(place_labels).unwrap();
+            assert_eq!(world.get(label), Some(&Visibility::Inherited), "{x}, {y}");
+            let [rect] = world.resource::<AgentLabelRects>().0[..] else {
+                panic!("ein Schild");
+            };
+            assert!((rect.min - min).length() < 0.1, "{rect:?}, erwartet {min}");
+            assert!((rect.size() - size).length() < 0.1, "{rect:?}");
+            let node = world.get::<Node>(label).unwrap();
+            assert_eq!((node.left, node.top), (px(rect.min.x), px(rect.min.y)));
         }
     }
 

@@ -67,6 +67,9 @@ mod keys;
 mod lapse;
 mod lapse_hud;
 mod lapse_text;
+mod letting;
+mod letting_hud;
+mod letting_text;
 mod light;
 mod locks;
 mod loose;
@@ -402,6 +405,7 @@ fn act_of(line: &ActLine, district: &str) -> Act {
         }
         ActSpec::Post(true) => (None, Deed::OpenPost),
         ActSpec::Post(false) => (None, Deed::ClosePost),
+        ActSpec::Letting(key) => (None, Deed::Letting(*key)),
         ActSpec::Rest => (None, Deed::OpenRest),
         ActSpec::Till(typed) => (None, Deed::Till(typed.clone())),
         ActSpec::Recap(open) => (None, Deed::Recap(*open)),
@@ -732,6 +736,7 @@ fn main() -> ExitCode {
             aim::AimPlugin,
             daylight::DaylightPlugin,
             doors::DoorsPlugin,
+            models::windows::WindowsPlugin,
             inspect::InspectPlugin(inspect::InspectRules {
                 captures: args.info,
                 cursor: args.measure.is_none(),
@@ -844,9 +849,11 @@ fn setup(
         let sources = skin::sources(def, layout, &gb, &spaces, &furnishing, known);
         commands.spawn_batch(sources.into_iter().map(|s| (s, Transform::default())));
     }
+    let frames = models::windows::frames(def, layout, &spaces, &gb.windows, &furnishing);
     commands.insert_resource(furniture::Furniture(furnishing));
     commands.insert_resource(sight::Sight::new(def, layout, &gb));
     let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
+    let no_models = ModelSet::default();
     let lamps = models.iter().flat_map(|m| m.lamps());
     let light = light::LightMap::with_lamps(&mut images, rooms.iter().map(|r| r.place), lamps);
     let cut = graybox::spawn(
@@ -864,12 +871,21 @@ fn setup(
         Some(&light),
         skins.as_deref().map(|s| &s.def.district),
     );
+    let models = models.as_deref().unwrap_or(&no_models);
+    models::windows::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        (frames, models),
+        &cut,
+        &light,
+    );
     let doors = doors::Doors::new(def, layout, &gb);
     doors::spawn(
         &mut commands,
         &mut meshes,
         &mut materials,
-        (doors, models.as_deref().unwrap_or(&ModelSet::default())),
+        (doors, models),
         &cut,
         &light,
     );

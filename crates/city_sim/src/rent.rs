@@ -63,6 +63,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use thiserror::Error;
 
+pub(crate) mod moving_day;
+
 // ---------------------------------------------------------------------------
 // Vertrag
 // ---------------------------------------------------------------------------
@@ -144,7 +146,7 @@ pub enum EndCause {
 }
 
 impl EndCause {
-    const fn hash_tag(self) -> u64 {
+    pub(crate) const fn hash_tag(self) -> u64 {
         match self {
             EndCause::Eviction => 0,
             EndCause::Dissolved => 1,
@@ -769,6 +771,7 @@ pub(crate) fn terminate(world: &mut World, id: ContractId, eviction_at: SimTime,
             eviction_at,
         },
     );
+    moving_day::on_notice(world, id, now);
 }
 
 /// Kündigung durch den Mieter mit der Zufriedenheit `satisfaction_milli`, die
@@ -797,6 +800,8 @@ pub(crate) fn give_notice(
             moves_out_at,
         },
     );
+    // Die Zufriedenheit läuft nach den Betrieben.
+    moving_day::on_notice(world, id, now + 1);
 }
 
 /// Belastet jeden laufenden Vertrag, auch einen gekündigten, mit der

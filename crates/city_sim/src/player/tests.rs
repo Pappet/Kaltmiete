@@ -28,6 +28,7 @@ pub(crate) const START: PlayerStartDef = PlayerStartDef {
     place: None,
     till: None,
     job: None,
+    house: None,
     no_benefit: false,
     no_openings: false,
     no_foraging: false,

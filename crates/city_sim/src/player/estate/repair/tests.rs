@@ -13,6 +13,8 @@ use city_content::Registry;
 use city_core::{FlowCategory, Intent};
 
 const RADIATOR: &str = "c_flat_1_radiator";
+/// In der Wohnung, die leer steht.
+const EMPTY: &str = "c_flat_3_radiator";
 const REPAIR: &str = "repair.radiator";
 /// Anfahrt 35 €, 45 Minuten zu 48 €, Ersatzteil 8 €.
 const PRICE: Money = Money(7_900);
@@ -235,36 +237,34 @@ impl Buyer {
     }
 }
 
-/// Der Handwerker kommt auf seine Rechnung. Fehlt ein Cent, bleibt alles offen; später geht es.
+/// Der Handwerker kommt auch ohne Geld auf dem Konto und schreibt danach eine Rechnung. Sie ist die
+/// einzige Post dazu, und bis er zahlt, ist nichts gebucht.
 #[test]
 fn handwerker_beauftragen() {
     let registry = registry();
-    let mut b = landlord(&registry, PRICE.cents() - 1);
+    let mut b = landlord(&registry, 0);
     b.break_and_report(RADIATOR);
-    let expensive = RepairError::TooExpensive { needed: PRICE };
-    assert_eq!(b.decide(RADIATOR, RepairBy::Craftsman), Err(expensive));
-    assert!(matches!(b.state(RADIATOR), Some(RepairState::Open { .. })));
-
-    // Für zwei Aufträge zugleich reicht das Geld nicht: Der erste ist vorgemerkt.
-    b.set_funds(PRICE);
     b.decide(RADIATOR, RepairBy::Craftsman).unwrap();
-    b.break_and_report("c_flat_2_radiator");
-    let second = b.decide("c_flat_2_radiator", RepairBy::Craftsman);
-    assert_eq!(second, Err(expensive));
     assert_eq!(
         b.decide(RADIATOR, RepairBy::Craftsman),
         Err(RepairError::AlreadyOrdered)
     );
-
     let spent = |b: &Buyer| b.sim.ledger().outflow(FlowCategory::CraftServices);
     let before = spent(&b);
     while b.state(RADIATOR).is_some() {
         b.until(b.sim.now() + 30 * MINUTE);
         assert!(b.sim.now() < SimTime::at(5, 0, 0));
     }
-    assert_eq!((b.funds(), spent(&b) - before), (Money::ZERO, PRICE));
-    let fixed = place(&b.sim, "c_flat_1_living");
-    assert_eq!(b.letters().last(), Some(&(fixed, true)));
+    assert_eq!(spent(&b), before);
+    let (_, bill) = b.sim.player_bills().next().expect("eine Rechnung");
+    assert_eq!((bill.amount, bill.open), (PRICE, PRICE));
+    let living = place(&b.sim, "c_flat_1_living");
+    assert_eq!(b.letters(), [(living, false)]);
+    let last = b.sim.player_messages().next_back().unwrap();
+    assert!(matches!(
+        last.kind,
+        MessageKind::RepairBill { amount: PRICE, .. }
+    ));
     b.conserved();
 }
 
@@ -299,13 +299,12 @@ fn umentscheiden() {
     assert_eq!(b.funds(), Money(20_000));
 }
 
-/// Entscheiden kann er nur über Mängel in seinem Haus, von denen er weiß. In der leeren Wohnung
-/// meldet niemand, dort erfährt er es gleich.
+/// Entscheiden kann er nur über Mängel in seinem Haus, von denen er weiß.
 #[test]
 fn nur_bekannte_maengel_im_eigenen_haus() {
     let registry = registry();
     let mut b = landlord(&registry, 20_000);
-    for key in [RADIATOR, "a_flat_3_radiator"] {
+    for key in [RADIATOR, EMPTY, "a_flat_3_radiator"] {
         assert!(b.sim.fail_object_for_test(object(key)));
         assert_eq!(
             b.decide(key, RepairBy::Myself),
@@ -314,13 +313,56 @@ fn nur_bekannte_maengel_im_eigenen_haus() {
         );
     }
     assert_eq!(b.letters(), []);
-    assert!(b.sim.fail_object_for_test(object("c_flat_3_radiator")));
-    let empty = place(&b.sim, "c_flat_3_living");
-    assert_eq!(b.letters(), [(empty, false)]);
-    b.decide("c_flat_3_radiator", RepairBy::Myself).unwrap();
-    assert!(b.may_enter("c_flat_3_living"));
+}
+
+/// Seine leere Wohnung darf er jederzeit betreten, eine vermietete nicht. Den Mangel dort meldet
+/// keine Post: Er sieht ihn erst im selben Raum, und danach weiß er davon.
+#[test]
+fn mangel_in_der_leeren_wohnung_entdecken() {
+    let registry = registry();
+    let mut b = landlord(&registry, 20_000);
+    assert!(b.may_enter("c_flat_3_living") && b.may_enter("c_flat_3_bedroom"));
+    assert!(!b.may_enter("c_flat_1_living"));
+    assert!(b.sim.fail_object_for_test(object(EMPTY)));
+    b.until(b.sim.now() + SimTime::TICKS_PER_DAY);
+    let found = |b: &mut Buyer| {
+        let events = b.sim.drain_player_events();
+        let found = events
+            .iter()
+            .filter(|e| e.kind == PlayerEventKind::DefectFound);
+        found.map(|e| e.object).collect::<Vec<_>>()
+    };
+    b.sim.drain_player_events();
+    // Nebenan sieht er es nicht, und benutzen darf er dort nichts.
+    stand_in(&mut b.sim, "c_flat_3_bedroom");
     b.sim.step();
-    assert_eq!(b.letters().len(), 1);
+    assert_eq!((found(&mut b), b.state(EMPTY)), (vec![], None));
+    let bed = b.sim.player_options(object("c_flat_3_bed_1"));
+    assert!(!bed.is_empty() && bed.iter().all(|o| o.blocked.is_some()));
+    stand_in(&mut b.sim, "c_flat_3_living");
+    b.sim.step();
+    assert_eq!(found(&mut b), [object(EMPTY)]);
+    assert!(matches!(b.state(EMPTY), Some(RepairState::Open { .. })));
+    // Danach weiß er es, auch von draußen, und hört es nicht noch einmal.
+    stand_in(&mut b.sim, "c_stairs_1");
+    b.sim.step();
+    stand_in(&mut b.sim, "c_flat_3_living");
+    b.sim.step();
+    assert_eq!(found(&mut b), []);
+    b.decide(EMPTY, RepairBy::Myself).unwrap();
+    assert_eq!(b.letters(), []);
+    // Steht er schon da, sieht er es mit dem nächsten 5-Minuten-Takt.
+    let stove = object("c_flat_3_stove");
+    assert!(b.sim.fail_object_for_test(stove));
+    b.until(b.sim.now() + 6 * MINUTE);
+    assert_eq!(found(&mut b), [stove]);
+    // Nach der Rückgabe ist die Tür zu, hinaus darf er.
+    let now = b.sim.now();
+    super::super::give_back(b.sim.world_mut(), now);
+    assert!(b.may_enter("c_stairs_1"));
+    stand_in(&mut b.sim, "c_stairs_1");
+    b.sim.step();
+    assert!(!b.may_enter("c_flat_3_living"));
 }
 
 /// Tut er nichts, bestellt niemand. Der Autopilot bestellt, sobald das Geld reicht, auch für das, was er sich vorgenommen hat.

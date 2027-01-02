@@ -1,0 +1,36 @@
+# Treppenhausfenster (props/building/window_stairs.glb)
+# Kaltmiete Basic Asset – Schmaler Stahlrahmen mit zwei Querstegen, ohne Griff, für die Öffnung
+# 1,00 × 1,20 m in einer 0,20 m dicken Wand. Auch für Nebenräume von Betrieben. Ohne Scheibe: Die
+# steht schon in der Graubox (y = ±0,01).
+# z = 0 ist die Unterkante der Öffnung, nicht der Boden. Nur die Nase des Simses ragt über die
+# Wand hinaus, 4 cm nach außen.
+# Ausrichtung: -Y ist außen (+Z in glTF). Außen und innen sind getrennte Teile, die sich bei
+# y = 0 berühren: Jede Hälfte liegt im Licht ihrer Seite.
+
+w = 1.00
+h = 1.20
+
+def _lights(d) = union([
+  box(0.920, d, 0.360, at=(0, 0, 0.230)),
+  box(0.920, d, 0.325, at=(0, 0, 0.6075)),
+  box(0.920, d, 0.355, at=(0, 0, 0.9825)),
+])
+
+frame_out = box(w, 0.025, h, at=(0, -0.0125, h/2))
+  | cut(_lights(0.100))
+  | mat("window_steel_green", color=(0.34, 0.39, 0.35), roughness=0.62)
+
+frame_in = box(w, 0.025, h, at=(0, 0.0125, h/2))
+  | cut(_lights(0.100))
+  | mat("window_steel_green", color=(0.34, 0.39, 0.35), roughness=0.62)
+
+# Innen nur eine Steinplatte, bündig mit der Wand
+board = box(w, 0.075, 0.020, at=(0, 0.0625, 0.010))
+  | mat("window_ledge_stone", color=(0.58, 0.56, 0.51), roughness=0.90)
+
+# Sims außen, mit Gefälle
+ledge = union([
+  extrude2d([(-0.110, 0), (-0.020, 0), (-0.020, 0.034), (-0.110, 0.018)], -w/2, w/2)
+    | rot(90, 0, 90),
+  box(1.08, 0.040, 0.038, at=(0, -0.120, -0.001)),
+]) | mat("window_ledge_stone", color=(0.58, 0.56, 0.51), roughness=0.90)

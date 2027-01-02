@@ -444,6 +444,10 @@ Materials(
         "fridge": (overlays: {"chips": (0.0, 0.14), "rust": (0.0, 0.18), "dirt": (0.02, 0.7)}),
         "cabinet": (overlays: {"cracks": (0.0, 0.5), "dirt": (0.02, 0.6), "damp": (0.0, 0.2)}),
         "door_frame": (overlays: {"cracks": (0.05, 0.8), "dirt": (0.05, 0.6)}),
+        "window_paint": (overlays: {"cracks": (0.05, 0.8), "dirt": (0.05, 0.6)}),
+        "window_sash": (overlays: {"cracks": (0.05, 0.8), "dirt": (0.05, 0.6)}),
+        "window_steel": (overlays: {"chips": (0.0, 0.2), "rust": (0.02, 0.5), "dirt": (0.02, 0.5)}),
+        "window_ledge": (overlays: {"cracks": (0.0, 0.5), "dirt": (0.06, 0.7), "moss": (0.0, 0.08)}),
         // Holz
         "wood": (texture: Some(("grain", 0.55)), overlays: {"cracks": (0.0, 0.5), "dirt": (0.02, 0.6)}),
         "door_beech": (upright: true, texture: Some(("grain", 0.55)), overlays: {"cracks": (0.02, 0.6), "dirt": (0.04, 0.6)}),
@@ -462,9 +466,74 @@ Materials(
         "hdpe": (overlays: {"dirt": (0.05, 0.6)}),
         "bin_": (overlays: {"dirt": (0.08, 0.7)}),
         "glass": (overlays: {"dirt": (0.0, 0.4)}),
-        // Bleibt sauber: Waren, Papier und alles, was leuchtet.
+        // Blech und Guss im Freien und in Läden, lackiert
+        "brass": (overlays: {"dirt": (0.03, 0.6)}),
+        "copper": (overlays: {"dirt": (0.03, 0.6)}),
+        "aluminum": (overlays: {"dirt": (0.02, 0.5)}),
+        "tinplate": (overlays: {"rust": (0.01, 0.4), "dirt": (0.0, 0.4)}),
+        "pole_": (overlays: {"rust": (0.02, 0.5), "dirt": (0.02, 0.5)}),
+        "post_": (overlays: {"chips": (0.0, 0.3), "rust": (0.01, 0.5), "dirt": (0.02, 0.5)}),
+        "street_": (overlays: {"chips": (0.0, 0.3), "rust": (0.01, 0.4), "dirt": (0.04, 0.6)}),
+        "transit_": (overlays: {"chips": (0.0, 0.3), "rust": (0.01, 0.4), "dirt": (0.02, 0.5)}),
+        "bollard": (overlays: {"chips": (0.02, 0.4), "rust": (0.02, 0.5), "dirt": (0.03, 0.5)}),
+        "locker": (overlays: {"chips": (0.0, 0.25), "rust": (0.01, 0.4), "dirt": (0.02, 0.5)}),
+        "office_grey": (overlays: {"chips": (0.0, 0.25), "rust": (0.0, 0.3), "dirt": (0.02, 0.5)}),
+        "machine": (overlays: {"chips": (0.0, 0.25), "rust": (0.0, 0.3), "dirt": (0.02, 0.5)}),
+        "tool_": (overlays: {"chips": (0.02, 0.4), "rust": (0.02, 0.5), "dirt": (0.03, 0.5)}),
+        "zinc": (overlays: {"rust": (0.0, 0.3), "dirt": (0.03, 0.5)}),
+        "iron": (overlays: {"rust": (0.05, 0.7), "dirt": (0.0, 0.3)}),
+        "galv": (overlays: {"rust": (0.02, 0.5), "dirt": (0.02, 0.4)}),
+        "sign_": (overlays: {"rust": (0.0, 0.3), "dirt": (0.02, 0.5)}),
+        "hydrant": (overlays: {"chips": (0.0, 0.3), "rust": (0.01, 0.45), "dirt": (0.02, 0.5)}),
+        "booth_": (overlays: {"chips": (0.0, 0.3), "rust": (0.01, 0.45), "dirt": (0.02, 0.5)}),
+        "meter_": (overlays: {"chips": (0.0, 0.3), "rust": (0.01, 0.45), "dirt": (0.02, 0.5)}),
+        // Fahrzeuge
+        "car_": (overlays: {"chips": (0.0, 0.22), "rust": (0.01, 0.28), "dirt": (0.02, 0.5)}),
+        "van_": (overlays: {"chips": (0.0, 0.22), "rust": (0.01, 0.28), "dirt": (0.02, 0.5)}),
+        "wagon_": (overlays: {"chips": (0.0, 0.22), "rust": (0.01, 0.28), "dirt": (0.02, 0.5)}),
+        "taxi_": (overlays: {"chips": (0.0, 0.22), "rust": (0.01, 0.28), "dirt": (0.02, 0.5)}),
+        "bus_": (overlays: {"chips": (0.0, 0.22), "rust": (0.01, 0.28), "dirt": (0.02, 0.5)}),
+        "tram_": (overlays: {"chips": (0.0, 0.22), "rust": (0.01, 0.28), "dirt": (0.02, 0.5)}),
+        "frame_": (overlays: {"chips": (0.0, 0.3), "rust": (0.01, 0.45), "dirt": (0.02, 0.5)}),
+        "window_dark": (overlays: {"dirt": (0.02, 0.5)}), "window_glass": (overlays: {"dirt": (0.02, 0.5)}),
+        "wagon_glass": (overlays: {"dirt": (0.02, 0.5)}),
+        "booth_glass": (overlays: {"dirt": (0.02, 0.5)}),
+        "wagon_tire": (overlays: {"dirt": (0.05, 0.6)}),
+        // Bauwerke und Bäume
+        "viaduct_": (overlays: {"cracks": (0.05, 0.6), "dirt": (0.04, 0.4), "moss": (0.02, 0.3)}),
+        "viaduct_brick": (texture: Some(("brick", 0.8)), overlays: {"dirt": (0.04, 0.4), "moss": (0.01, 0.25)}),
+        "plaster": (texture: Some(("plaster_rough", 0.6)), overlays: {"cracks": (0.05, 0.8), "dirt": (0.05, 0.5)}),
+        "granite": (overlays: {"cracks": (0.0, 0.5), "dirt": (0.04, 0.5), "moss": (0.01, 0.3)}),
+        "bark": (texture: Some(("grain", 0.8)), upright: true, overlays: {"moss": (0.02, 0.35)}),
+        "foliage": (texture: Some(("leaves", 0.6))),
+        // Weiteres Holz und Stoff
+        "walnut": (texture: Some(("grain", 0.55)), overlays: {"cracks": (0.0, 0.5), "dirt": (0.02, 0.6)}),
+        "oak": (texture: Some(("grain", 0.55)), overlays: {"cracks": (0.0, 0.5), "dirt": (0.02, 0.6)}),
+        "pallet_": (texture: Some(("grain", 0.7)), overlays: {"cracks": (0.02, 0.6), "dirt": (0.05, 0.7)}),
+        "cloth": (texture: Some(("weave", 0.5)), overlays: {"dirt": (0.02, 0.5)}),
+        "towel": (texture: Some(("weave", 0.6)), overlays: {"dirt": (0.01, 0.4)}),
+        "awning": (texture: Some(("weave", 0.5)), overlays: {"dirt": (0.04, 0.6), "damp": (0.02, 0.4)}),
+        "vinyl": (texture: Some(("weave", 0.2)), overlays: {"cracks": (0.02, 0.6), "dirt": (0.03, 0.6)}),
+        // Pappe, Leder, Kunststoff, Stein
+        "cardboard": (texture: Some(("grain", 0.2)), overlays: {"dirt": (0.03, 0.5), "damp": (0.02, 0.4)}),
+        "pizza_": (overlays: {"dirt": (0.04, 0.5), "damp": (0.02, 0.3)}),
+        "leather": (texture: Some(("weave", 0.3)), overlays: {"cracks": (0.02, 0.6), "dirt": (0.03, 0.6)}),
+        "plastic": (overlays: {"dirt": (0.03, 0.6)}),
+        "crate_": (overlays: {"dirt": (0.04, 0.6)}),
+        "rubber": (overlays: {"dirt": (0.05, 0.6)}),
+        "concrete": (overlays: {"cracks": (0.05, 0.8), "dirt": (0.05, 0.5), "moss": (0.01, 0.3)}),
+        "terracotta": (overlays: {"cracks": (0.0, 0.6), "dirt": (0.04, 0.5), "moss": (0.0, 0.2)}),
+        "canvas": (texture: Some(("weave", 0.6)), overlays: {"dirt": (0.02, 0.6)}),
+        "knit": (texture: Some(("weave", 0.7)), overlays: {"dirt": (0.01, 0.4)}),
+        "rug": (texture: Some(("weave", 0.7)), overlays: {"dirt": (0.04, 0.75), "damp": (0.0, 0.25)}),
+        "coir": (texture: Some(("weave", 0.7)), overlays: {"dirt": (0.08, 0.8)}),
+        // Pixelig, aber ohne Flecken: Waren, Pflanzen und Papier.
         "bread": (), "roll_": (), "pack_": (), "paper": (), "label": (), "photo": (),
-        "bottle": (), "can_": (), "glow": (), "led_": (), "_lit": (), "screen": (), "_warm": (),
+        "bottle": (), "can_": (), "leaf_": (), "shrub_": (), "veg_": (),
+        "meal_": (), "soup_": (), "milk_": (), "snack_": (), "mag_": (), "poster": (),
+        // Was leuchtet, auch.
+        "glow": (), "led_": (), "_led": (), "_lit": (), "screen": (), "_warm": (), "bulb": (),
+        "neon_": (), "lens": (), "headlight": (), "taillight": (), "indicator": (), "rollsign": (),
     },
 
     // Quellen in der Umgebung. `effects` nennt Auflagen, `wear` hilft den Schichten beim Abfallen.
@@ -512,6 +581,8 @@ Materials(
         // Zustand kommt als Faktor dazu.
         furniture: 0.75,
         doors: 0.6,
+        // Kulisse im Freien und die Tram: Bänke, Fahrräder, Zäune, Laternen.
+        outside: 0.5,
         // Je Raumart mehrere Möglichkeiten; jede Wohnung bekommt aus jeder Liste eine.
         // `dado` ist ein Sockel: Baufläche, Zustand, Höhe in Metern.
         rooms: {

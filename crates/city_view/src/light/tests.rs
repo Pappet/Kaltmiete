@@ -50,6 +50,7 @@ use crate::figures::{FigureSet, show::FiguresPlugin};
 use crate::furniture::Furniture;
 use crate::graybox::{GrayPart, Look, SHADOW_LAYER, ViewCut, segment_hits_box};
 use crate::models::ModelSet;
+use crate::models::windows::Frames;
 use crate::player::tests::view_app_with;
 use crate::player::{Player, ViewMode};
 use crate::walk_tests::registry;
@@ -321,8 +322,8 @@ fn graubox_zeichnet_die_geprueften_flaechen() {
     };
     let mut drawn = Vec::new();
     for (name, part, mesh) in parts.iter(world) {
-        // Türen und das Gelände kommen nicht aus der Graubox.
-        if matches!(part.look, Look::Door | Look::Ground) {
+        // Türen, Fensterrahmen und das Gelände kommen nicht aus der Graubox.
+        if matches!(part.look, Look::Door | Look::Window | Look::Ground) {
             continue;
         }
         let mesh = meshes.get(&mesh.0).unwrap();
@@ -384,8 +385,8 @@ fn texel_je_raum() {
         if what == "graubox" {
             continue;
         }
-        // Bei beiden fehlen Seiten, es sind also keine ganzen Quader.
-        if ["zargen", "schalter"].contains(&what) {
+        // Hier fehlen Seiten, es sind also keine ganzen Quader.
+        if ["zargen", "schalter", "fenster"].contains(&what) {
             // Kurz hinter der Fläche liegt die Hälfte, zu der sie gehört.
             let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap();
             let normals = normals.as_float3().unwrap();
@@ -437,11 +438,20 @@ fn texel_je_raum() {
     // Ohne GLBs ist von der Kulisse nur zu sehen, was im Weg ist.
     let in_the_way = furn.decor.iter().filter(|d| d.blocks).count();
     let decor = (in_the_way > 0).then_some(("kulisse", in_the_way));
-    let (first, rest) = seen.split_at(usize::from(decor.is_some()));
-    assert_eq!(first, decor.as_slice());
+    let rest = seen.iter().filter(|(what, _)| *what != "kulisse");
+    let rest: Vec<_> = rest.copied().collect();
+    let first: Vec<_> = (seen.iter().copied())
+        .filter(|(what, _)| *what == "kulisse")
+        .collect();
+    let frames = &world.resource::<Frames>().0;
+    let bars: usize = frames.iter().map(|f| f.boxes().count()).sum();
+    assert!(bars > 119 * 2 * 4, "{bars}");
+    assert_eq!(first, Vec::from_iter(decor));
     assert_eq!(
         rest,
         [
+            // Je Leiste zwei Hälften mit je fünf Seiten.
+            ("fenster", bars * 5),
             ("moebel", boxes),
             ("moebel-leisten", boxes),
             // Platte und Wippe mit je fünf Seiten.
@@ -770,6 +780,12 @@ impl Studio {
             })
         });
         world.insert_resource(cut);
+        // Ohne den Schein der Scheiben (`graybox::glass_mesh`): Er macht sie durchsichtiger, und
+        // hier zählt das Licht auf einer Scheibe mit der vollen Deckkraft ihres Materials.
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
+        for (_, mesh) in meshes.iter_mut() {
+            mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
+        }
         let format = TextureFormat::Rgba8UnormSrgb;
         let image = Image::new_target_texture(SIZE.x, SIZE.y, format, None);
         let target = world.resource_mut::<Assets<Image>>().add(image);
@@ -1276,7 +1292,7 @@ fn lampe_aus_ist_wie_ohne_leuchten() {
             false => crate::daylight::texel(0, Some((0, 0.0)), facing),
         };
         let lamp = |place| if place == here { level } else { 0.0 };
-        map.paint_lamps(&mut images, light, lamp);
+        map.paint_lamps(&mut images, |_| true, light, lamp);
         for (place, level) in [(here, level), (there, 0.0), (None, 0.0)] {
             for facing in Facing::ALL {
                 let room = map.read(&images, map.uv(place, facing));
@@ -1292,4 +1308,39 @@ fn lampe_aus_ist_wie_ohne_leuchten() {
     // Im Arbeitslicht ist jede Lampe aus.
     map.paint(&mut images, |_, _| LinearRgba::BLACK);
     assert_eq!(map.seen(&images, 0, here), (0.0, LinearRgba::BLACK));
+}
+
+/// Nur die genannten Orte ändern sich, auch in den Zeilen der Lampen; die anderen werden
+/// gar nicht erst gefragt.
+#[test]
+fn nur_geaenderte_orte_werden_gerechnet() {
+    let (_, spaces) = mini();
+    let mut images = Assets::<Image>::default();
+    let lamp = StandardMaterial {
+        emissive: LinearRgba::rgb(2.2, 1.87, 1.21),
+        ..default()
+    };
+    let map = LightMap::with_lamps(&mut images, rooms(&spaces), [lamp]);
+    let places: Vec<_> = map.places().collect();
+    let white = |place, _| {
+        assert_eq!(place, places[2]);
+        LinearRgba::WHITE
+    };
+    assert!(map.paint_lamps(&mut images, |i| i == 2, white, |_| 1.0));
+    for (i, &place) in places.iter().enumerate() {
+        let want = if i == 2 { Vec3::ONE } else { Vec3::ZERO };
+        for facing in Facing::ALL {
+            let [room, lamp] = [map.uv(place, facing), map.lamp_uv(0, place, facing)]
+                .map(|uv| map.read(&images, uv));
+            assert!(
+                (room - want).abs().max_element() < 1e-3,
+                "{place:?}: {room}"
+            );
+            assert!(
+                (lamp - want).abs().max_element() < 1e-3,
+                "{place:?}: {lamp}"
+            );
+        }
+    }
+    assert!(!map.paint_lamps(&mut images, |i| i == 2, white, |_| 1.0));
 }

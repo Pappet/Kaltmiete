@@ -1,7 +1,7 @@
 // Szenario „Erstes Haus mit dem MVP-Profil, 29 Tage“ (M5, Notiz 0099): `testspieler.ron` mit
 // `balance_mvp.ron`. Er beginnt ohne Stelle mit 250 €, arbeitet, zahlt am Montag, Tag 8, die
 // erste Miete und kauft nach der Schicht Haus C. Danach lebt er im Autopilot weiter, mit drei
-// Zahltagen als Vermieter. Der Autopilot kauft nicht selbst (5.7), deshalb stehen Gang und Kauf in `intents`.
+// Zahltagen als Vermieter. Der Autopilot kauft nicht selbst, deshalb stehen Gang und Kauf in `intents`.
 // Den Kauf prüft `crates/city_headless/tests/balance_mvp.rs` auf den Seeds 1–8.
 //   cargo run --release -p city_headless -- --scenario scenarios/balance_mvp_29_tage.ron --check-determinism --report csv
 Scenario(

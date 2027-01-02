@@ -439,12 +439,27 @@ impl Plugin for DaylightPlugin {
     }
 }
 
+/// Wovon das Licht eines Orts abhängt: Helligkeit draußen, im Raum dazu sein
+/// Tageslichtanteil und die Stärke der Lampe, wie in [`texel`].
+type Seen = (u16, Option<(u16, f32)>);
+
+/// Woraus die Lichttextur zuletzt entstand, je Ort in der Reihenfolge von
+/// [`LightMap::places`]. Alle Texel zu rechnen, kostet mehr als der ganze Rest von
+/// [`apply`], und meist ändert sich keiner: Draußen dauert ein Schritt bei 1× Sekunden,
+/// und Lampen blenden nur in wenigen Räumen über.
+#[derive(Default)]
+pub struct Painted {
+    map: Option<AssetId<Image>>,
+    seen: Vec<Seen>,
+}
+
 /// Setzt alles Licht auf den Moment, den das Bild zeigt.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn apply(
     shown: Res<ShownLight>,
     (time, clock): (Res<Time<Real>>, Res<Clockwork>),
     (mut lamps, mut frame, mut shown_lit): (ResMut<Lamps>, Local<u32>, ResMut<Lit>),
+    mut painted: Local<Painted>,
     sim: Res<Sim>,
     scene: Res<CurrentScene>,
     content: Res<Content>,
@@ -502,6 +517,7 @@ pub fn apply(
 
     if mode == LightMode::Fixed {
         map.paint(&mut images, |_, _| LinearRgba::BLACK);
+        *painted = Painted::default();
         // Hier läuft keine Restzeit ab. Zurück im Tageslicht stehen alle Lampen gleich
         // richtig, wie beim Start.
         if !plays {
@@ -518,14 +534,24 @@ pub fn apply(
         let i = lights.binary_search_by_key(&place, |l| l.place).ok()?;
         Some((lights[i].share, lamps.of(place)))
     };
+    let seen: Vec<Seen> = (map.places())
+        .map(|place| (outside, place.and_then(room)))
+        .collect();
+    // Nach dem Laden ist die Textur eine andere und noch schwarz.
+    let known = painted.map == Some(map.id());
     map.paint_lamps(
         &mut images,
+        |i| !known || painted.seen.get(i) != Some(&seen[i]),
         |place, facing| texel(outside, place.and_then(room), facing),
         |place| match place {
             Some(place) => room(place).map_or(0.0, |(_, lamp)| lamp),
             None => street_lamps(outside),
         },
     );
+    *painted = Painted {
+        map: Some(map.id()),
+        seen,
+    };
 }
 
 #[cfg(test)]

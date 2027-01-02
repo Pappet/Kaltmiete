@@ -134,6 +134,7 @@ cargo run --release -p city_view -- --scenario scenarios/start/schichtbeginn.ron
 cargo run --release -p city_view -- --scenario scenarios/start/bewerbung.ron             # Di 10:00 in der Bäckerei, um die Stelle bewerben
 cargo run --release -p city_view -- --scenario scenarios/start/kistenjob.ron             # Mo 08:00 im Gemeindezentrum, gegenüber hängen zwei Jobs aus
 cargo run --release -p city_view -- --scenario scenarios/start/makler.ron                # Di 10:00 im Maklerbüro mit 1.500 €, Haus C kaufen
+cargo run --release -p city_view -- --scenario scenarios/start/eigenes_haus.ron          # Di 09:45 vor Haus C, das dir gehört; mit `M` die leere Wohnung C3 vermieten
 cargo run --release -p city_view -- --scenario scenarios/start/kasse_mit_schlange.ron    # Sa 07:48:50 in der Bäckerei, Schlange an der Kasse
 cargo run --release -p city_view -- --scenario scenarios/start/zahltag.ron               # Mo 07:55, um 08:00 Löhne und Miete
 cargo run --release -p city_view -- --scenario scenarios/start/kalte_wohnung.ron         # Mi 19:00, Heizung kaputt, erkältet
@@ -341,6 +342,15 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --shots crates/city_view/shots/jobs.txt --dichte 2 --out bilder/
 ```
 
+Haus gekauft, Wohnung inseriert, Bewerber verglichen und einem zugesagt, in sieben Bildern
+(`shots/vermietung.txt`, mit eigenem Szenario):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario crates/city_view/shots/vermietung.ron \
+  --shots crates/city_view/shots/vermietung.txt --size 1280x720 --out bilder/
+```
+
 Warten, Schlafen mit Wecker und das Ende mit Grund in sechs Bildern (`shots/zeitraffer.txt`, neun
 Spieltage, mit eigenem Szenario; in Lavapipe rund sechs Minuten):
 
@@ -398,17 +408,18 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | Pfeiltasten | umsehen | umsehen, auch im Gehen und bei freier Maus; der Zeitraffer läuft weiter |
 | W A S D | waagerecht über das Viertel | gehen (1,875 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
-| Esc / Linksklick | Menü, nur im Spiel mit Menü / – | schließt erst Kasten, Postfach oder Tasche, dann öffnet es das Menü; ohne Menü gibt es die Maus frei / Maus wieder fangen. Ohne Fokus ist sie immer frei |
+| Esc / Linksklick | Menü, nur im Spiel mit Menü / – | schließt erst Kasten, Postfach, Vermietung (davor ihre Frage) oder Tasche, dann öffnet es das Menü; ohne Menü gibt es die Maus frei / Maus wieder fangen. Ohne Fokus ist sie immer frei |
 | E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, Tür oder Lichtschalter bedienen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
 | O | nur im Spiel: Autopilot an und aus | wie im Beobachter; aus schalten ihn auch ein neuer Druck auf W A S D und `F` (bricht ab); beides geht auf 1× |
 | R | Stockwerk, wie oben | nur im Spiel: Kasten „Warten“ auf und zu (siehe „Zeitraffer“) |
 | 1–5 | wie oben | ohne Spieler wie im Beobachter; im Spiel 1× bis 20×, `4` nur im Schlaf, `5` ohne Wirkung (siehe „Zeitraffer“) |
 | Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel, `B` zeigt den letzten Rückblick, `U` schaltet ihn beim Aufwachen aus und an |
+| M | Möbel | nur im Spiel: Vermietung im eigenen Haus auf und zu; offen wählen Pfeil hoch und runter, Eingabe inseriert oder sagt zu, `Entf` sagt ab, `J` bestätigt (Notiz 0098) |
 | Eingabe, Pfeile, K | – | nur an der eigenen Kasse, solange jemand bezahlt (siehe „Kassieren“) |
 | F8, F9, F10 | nur im Spiel mit Menü: speichern, Spielstände, Menü (siehe „Spielstände“) | wie im Beobachter |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
-| Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+| Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 **Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
 Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und
@@ -731,7 +742,8 @@ Fünf Szenen laufen von selbst nacheinander, je 60 s, zusammen etwa sechs
 Minuten. Danach steht die Tabelle im Terminal und in `reports/m3-<commit>.md`
 (nicht im Repository). Ein zweiter Lauf legt eine neue Datei daneben.
 
-**Vorher:** Netzteil anschließen, andere Programme schließen. In den
+**Vorher:** Netzteil anschließen, andere Programme schließen, auch Leisten-Widgets, die
+regelmäßig Werte abfragen (GNOME: `gnome-extensions disable argos@pew.worldwidemann.com`). In den
 Energieeinstellungen Abschalten, Abdunkeln und Sperren des Bildschirms auf
 mindestens zehn Minuten stellen: Das Programm verhindert es nicht, und die
 gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.

@@ -214,7 +214,8 @@ hingen, sind angepasst.
    - **Es bleibt eine Lücke am frühen Freitag:** Fallen zwei Herde zwischen 07:00 und 09:00 aus, kommt der
      zweite in 12 von 360 Läufen erst nach mehr als 72 h, höchstens nach 74,9 h. Ab 08:00 hilft die neue Regel
      (zwei Herde in Haus C: 4 statt 52 von 108 Läufen), davor nicht: Dann ist die Frist auch mit 24 h schon vor
-     der Samstagsschicht um.
+     der Samstagsschicht um. **Festgelegt (Peter, 2027-01-01):** Das bleibt so, die 72 h und der Samstag des
+     Handwerkers auch.
    - **`mini_56_tage_gebraucht`**, Seeds 1–72: rot sind 2 statt 4 Seeds, 6 und 43 statt 6, 27, 43 und 52. Dort
      sind es drei Reparaturen für einen Samstag, der Höchstwert bleibt bei 74,4 h. Der Median bleibt bei 26,9 h.
      Geldmenge je Woche unverändert 11.295 bis 12.391 €, kein Auszug, keine Räumung.

@@ -44,6 +44,7 @@ use crate::camera::{ViewWindow, unfocused};
 use crate::carry::{self, Bag, Drop};
 use crate::gig_text;
 use crate::lapse::Resting;
+use crate::letting::Lettings;
 use crate::menu::{self, Menu};
 use crate::player::{self, Player, ViewMode, first_person, toggle};
 use crate::post::{PAUSED, Post};
@@ -335,10 +336,10 @@ pub fn keys(
     }
 }
 
-/// `Esc` schließt zu Fuß erst, was offen ist: Kasten zum Warten, Postfach, Tasche, eins je Druck.
-/// Dann sieht kein anderes System die Taste, und der Zeiger bleibt gefangen. Ist nichts offen,
-/// öffnet sie das Menü (`menu`) oder gibt, wo es keins gibt, den Zeiger frei (`player`). Was er
-/// tut, bricht sie nie ab.
+/// `Esc` schließt zu Fuß erst, was offen ist: Kasten zum Warten, Postfach, Vermietung, Tasche, eins
+/// je Druck. Eine Frage der Vermietung zählt für sich. Dann sieht kein anderes System die Taste, und
+/// der Zeiger bleibt gefangen. Ist nichts offen, öffnet sie das Menü (`menu`) oder gibt, wo es keins
+/// gibt, den Zeiger frei (`player`). Was er tut, bricht sie nie ab.
 #[allow(clippy::type_complexity)]
 fn escape(
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -350,6 +351,7 @@ fn escape(
         Option<ResMut<Resting>>,
         Option<ResMut<Bag>>,
     ),
+    lettings: Option<ResMut<Lettings>>,
 ) {
     if !keys.just_pressed(KeyCode::Escape)
         || *mode != ViewMode::FirstPerson
@@ -364,6 +366,8 @@ fn escape(
         resting.panel = None;
     } else if let Some(mut post) = post.filter(|p| p.open) {
         post.close(&sim.0);
+    } else if let Some(mut lettings) = lettings.filter(|l| l.open) {
+        lettings.back();
     } else if let Some(mut bag) = bag.filter(|b| b.open) {
         bag.open = false;
     } else {
@@ -390,7 +394,9 @@ fn paused_keys(
     let panel = resting.is_some_and(|r| r.panel.is_some());
     let sells = desk.is_some_and(|d| d.busy());
     let mail = post.as_ref().filter(|p| p.open).map(|p| p.mail(&sim.0));
-    let pays = mail.as_ref().is_some_and(|m| m.payable().is_some());
+    let pays = mail
+        .as_ref()
+        .is_some_and(|m| m.payable().is_some() || m.bill().is_some());
     let choices = mail.and_then(|m| m.repairable());
     let (orders, myself) = choices.map_or((false, false), |c| (c.craftsman, c.myself));
     let stops = doing.busy() || autopilot::steers(&sim.0, &clock) || carries_foreign(&sim.0);
@@ -464,6 +470,8 @@ pub fn answers(
                 | PlayerEventKind::ReportRejected(_)
                 | PlayerEventKind::RepairDecided { .. }
                 | PlayerEventKind::RepairRejected(_)
+                | PlayerEventKind::DefectFound
+                | PlayerEventKind::BillPaid { .. }
                 | PlayerEventKind::ShiftStarted { .. }
                 | PlayerEventKind::ShiftEnded { .. }
                 | PlayerEventKind::ShiftSick
@@ -546,7 +554,7 @@ fn shut_by_time(sim: &SimWorld, plan: &DistrictLayout, place: PlaceId, customer:
     })
 }
 
-/// Name einer Zeile. Vorrat kauft ohne Wohnung keinen Sinn: Zum Kochen fehlt der Herd.
+/// Name einer Zeile. Vorrat zu kaufen ist ohne Wohnung sinnlos: Zum Kochen fehlt der Herd.
 fn offered(id: &str, homeless: bool, registry: &Registry) -> String {
     let name = act_text::interaction_name(registry, id);
     let effects = registry.interactions.get(id).map(|i| &i.effects);

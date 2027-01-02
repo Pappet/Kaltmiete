@@ -12,6 +12,7 @@ use city_core::PlaceId;
 use city_graybox::LightSwitch;
 use city_graybox::coords::mm_to_meters;
 use city_graybox::lit::Facing;
+use city_materials::Shared;
 
 use crate::graybox::{Cuboid, GrayPart, Look, ViewCut};
 use crate::light::{LightMap, Sides};
@@ -128,6 +129,7 @@ pub fn spawn(
                 )),
                 Mesh3d(meshes.add(light.sided_mesh(parts))),
                 MeshMaterial3d(paint.clone()),
+                Shared("plastic".into()),
                 bevy::light::NotShadowCaster,
                 match cut.shows(&part) {
                     true => Visibility::Inherited,

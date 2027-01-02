@@ -2,8 +2,8 @@
 //! kommt eine Tagesaushilfe aus den Arbeitslosen des Viertels.
 //!
 //! [`cover`] läuft vor jedem Bau eines Betriebstags, also nach einer Krankmeldung, nach einem
-//! Wegzug und um 04:00 für morgen. Bliebe der Laden sonst zu, teilt es jemanden ein. Seine
-//! eigene Rolle behält er; bis zum Ende der Schicht gilt die des Betriebs ([`current_role`],
+//! Wegzug und um 04:00 für morgen, auch wenn jemand morgen auszieht (Notiz 0080). Bliebe der
+//! Laden sonst zu, teilt es jemanden ein. Seine eigene Rolle behält er; bis zum Ende der Schicht gilt die des Betriebs ([`current_role`],
 //! gelesen über `ai::agent_role`). Türen, Theken, Aktionswahl und Rufe brauchen deshalb keine
 //! Sonderregel.
 //!
@@ -15,7 +15,7 @@
 
 use super::{
     BusinessCatalog, BusinessRules, BusinessSpec, Businesses, at_minute, business_staff,
-    closed_today, minute_ceil, plan_day, rebuild_business, refresh_derived, shift_over,
+    closed_today, is_absent, minute_ceil, plan_day, rebuild_business, refresh_derived, shift_over,
 };
 use crate::ai::{Location, PlaceIndex};
 use crate::climate::is_asleep;
@@ -28,8 +28,9 @@ use crate::execution::{CurrentTask, schedule_wake};
 use crate::goods::BusinessStaff;
 use crate::player::{self, GigKind, PlayerEventKind, autopilot, gig, job};
 use crate::population::{HouseholdMember, Households};
+use crate::rent::moving_day::moves_on;
 use crate::scheduler::AgentIndex;
-use crate::status::{StatusCatalog, StatusEffects, on_sick_leave};
+use crate::status::{StatusCatalog, StatusEffects};
 use crate::world::{Clock, SimWorld, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{IncomeKind, RoleDef, Supply};
@@ -164,7 +165,7 @@ pub(super) fn duty(
 // ---------------------------------------------------------------------------
 
 /// Sorgt dafür, dass `account` an `day` öffnen kann: Fällt das ganze Personal durch Krankheit
-/// oder Wegzug aus, teilt es eine Aushilfe ein. Wer eingeteilt ist, bleibt es.
+/// oder Auszug aus, teilt es eine Aushilfe ein. Wer eingeteilt ist, bleibt es.
 pub(super) fn cover(world: &mut World, account: &AccountId, day: u64) {
     let Some(spec) = world.resource::<BusinessCatalog>().0.get(account).cloned() else {
         return;
@@ -173,8 +174,8 @@ pub(super) fn cover(world: &mut World, account: &AccountId, day: u64) {
     if !regulars.is_empty() && substitutes(world).vacant.contains(account) {
         substitutes_mut(world).vacant.remove(account);
     }
-    let sick = |&(_, e): &(AgentId, Entity)| on_sick_leave(world, e, day);
-    let missing = regulars.iter().any(sick) || substitutes(world).vacant.contains(account);
+    let absent = |&(_, e): &(AgentId, Entity)| is_absent(world, e, day);
+    let missing = regulars.iter().any(absent) || substitutes(world).vacant.contains(account);
     if !missing
         || duty(world, account, day).next().is_some()
         || !closed_today(&spec, &plan_day(world, account, day, false))
@@ -240,8 +241,8 @@ fn workplace(world: &World, spec: &BusinessSpec, def: &RoleDef) -> Option<PlaceI
 }
 
 /// Kann er einspringen? Arbeitslos (Rolle ohne Schicht und Rente), aus demselben Viertel, nicht
-/// so krank, dass er sich krankmelden würde, und noch nirgends eingeteilt. Der Spieler wird nie
-/// eingeteilt, er sucht sich den Aushang aus.
+/// so krank, dass er sich krankmelden würde, an dem Tag nicht beim Auszug und noch nirgends
+/// eingeteilt. Der Spieler wird nie eingeteilt, er sucht sich den Aushang aus.
 fn is_available(world: &World, id: AgentId, entity: Entity, district: &str, day: u64) -> bool {
     let role = world.get::<Role>(entity);
     let unemployed = role
@@ -258,6 +259,7 @@ fn is_available(world: &World, id: AgentId, entity: Entity, district: &str, day:
         && !substitutes(world).active.contains_key(&id)
         && plans.is_some_and(|p| p.for_day(day).is_some())
         && !is_too_sick(world, entity)
+        && !moves_on(world, entity, day)
 }
 
 fn is_too_sick(world: &World, entity: Entity) -> bool {
@@ -534,9 +536,9 @@ fn settle(world: &mut World, id: AgentId, entity: Entity, stint: &Stint, until: 
     wage
 }
 
-/// Er hat sich für `day` krankgemeldet. Den Betrieb baut der Aufrufer neu; dabei findet sich
-/// jemand anderes.
-pub(super) fn called_in_sick(world: &mut World, id: AgentId, day: u64) {
+/// Er fällt an `day` aus, krank oder wegen seines Auszugs. Den Betrieb baut der Aufrufer neu;
+/// dabei findet sich jemand anderes.
+pub(super) fn called_off(world: &mut World, id: AgentId, day: u64) {
     let Some(entity) = entity_of(world, id) else {
         return;
     };

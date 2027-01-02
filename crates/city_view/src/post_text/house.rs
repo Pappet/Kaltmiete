@@ -49,6 +49,8 @@ pub fn title(kind: &MessageKind, registry: &Registry) -> Option<String> {
         MessageKind::HouseRepaired { type_id, .. } => {
             format!("Haus: {} repariert", object_name(registry, type_id))
         }
+        MessageKind::RepairBill { amount, .. } => format!("Rechnung: {amount}"),
+        MessageKind::BillOverdue { .. } => "Rechnung überfällig".into(),
         _ => return None,
     })
 }
@@ -99,8 +101,60 @@ pub fn detail(kind: &MessageKind, now: SimTime, registry: &Registry) -> Option<S
         MessageKind::HouseRepaired { place, .. } => {
             format!("{}.\nEs funktioniert wieder.", address(registry, *place))
         }
+        MessageKind::RepairBill { .. } | MessageKind::BillOverdue { .. } => {
+            format!("{}\nSie ist bezahlt.", repaired(kind, registry)?)
+        }
         _ => return None,
     })
+}
+
+/// Was repariert ist und wo, aus dem Brief zu einer Rechnung: „Heizkörper, Wohnung C1.“
+fn repaired(kind: &MessageKind, registry: &Registry) -> Option<String> {
+    let (MessageKind::RepairBill { type_id, place, .. }
+    | MessageKind::BillOverdue { type_id, place, .. }) = kind
+    else {
+        return None;
+    };
+    let (name, unit) = (object_name(registry, type_id), unit_name(registry, *place));
+    Some(format!("Repariert: {name}, {unit}."))
+}
+
+/// Einzelheiten zu einer Rechnung, auf der noch `open` offen ist.
+pub fn open_bill(
+    kind: &MessageKind,
+    open: Money,
+    now: SimTime,
+    registry: &Registry,
+) -> Option<String> {
+    let first = repaired(kind, registry)?;
+    Some(match kind {
+        MessageKind::RepairBill { due, .. } if *due > now => {
+            let (at, away) = (clock_text(*due), due_in(*due, now));
+            let percent = registry.balance.estate.bill_late_fee_percent;
+            format!(
+                "{first}\nOffen {open}, Frist {at}, {away}.\n\
+                 Danach Abbuchung, auf den Rest {percent} % Gebühr."
+            )
+        }
+        MessageKind::BillOverdue { fee, .. } if fee.is_positive() => {
+            format!("{first}\nOffen {open}, mit {fee} Mahngebühr.\nSolange kommt kein Handwerker.")
+        }
+        _ => format!("{first}\nOffen {open}, die Frist ist um.\nSolange kommt kein Handwerker."),
+    })
+}
+
+/// Meldung, wenn er in seinem Haus etwas Kaputtes sieht.
+pub const FOUND: &str = "Hier ist etwas kaputt\nWer es repariert, entscheidest du im Postfach";
+
+/// Meldung nach dem Zahlen einer Rechnung.
+pub fn bill_paid(paid: Money, open: Money) -> String {
+    if !paid.is_positive() {
+        "Geht nicht: nichts zu zahlen oder kein Geld".into()
+    } else if open.is_positive() {
+        format!("{paid} gezahlt\nOffen sind noch {open}")
+    } else {
+        format!("{paid} gezahlt\nDie Rechnung ist bezahlt")
+    }
 }
 
 /// Was er bei einem Mangel in seinem Haus noch wählen kann.
@@ -173,7 +227,9 @@ pub fn defect_detail(defect: &HouseDefect, now: SimTime, registry: &Registry) ->
 /// Meldung, wenn er entschieden hat.
 pub fn decided(by: RepairBy) -> &'static str {
     match by {
-        RepairBy::Craftsman => "Der Handwerker ist beauftragt\nGezahlt wird nach der Reparatur",
+        RepairBy::Craftsman => {
+            "Der Handwerker ist beauftragt\nDie Rechnung kommt nach der Reparatur"
+        }
         RepairBy::Myself => "Du reparierst es selbst\nWerkzeug und Ersatzteile gibt es im Kiosk",
     }
 }
@@ -184,6 +240,8 @@ pub fn undecided(error: RepairError) -> String {
         RepairError::NoDefect => "dort ist nichts mehr kaputt".into(),
         RepairError::AlreadyOrdered => "der Handwerker ist schon unterwegs".into(),
         RepairError::TooExpensive { needed } => format!("du brauchst {needed} auf dem Konto"),
+        RepairError::TooManyUnpaid => "die letzte Reparatur ist noch nicht bezahlt".into(),
+        RepairError::Overdue => "erst die überfällige Rechnung zahlen".into(),
         RepairError::NoCraftsman => "das macht kein Handwerker".into(),
     }
 }

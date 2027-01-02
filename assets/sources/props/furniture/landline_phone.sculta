@@ -1,0 +1,91 @@
+# Kabel-Festnetztelefon (props/furniture/landline_phone.glb)
+# Kaltmiete Basic Asset – Klassisches 90er-Tastentelefon (Beige/Lichtgrau) mit
+# aufgelegtem Hörer, Spiralkabel und Ziffernblock (ca. 0,21×0,21×0,12 m).
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist Rückseite (-Z in glTF),
+# Boden exakt bei z = 0, symmetrisch um x = 0.
+
+# --- 1. Vier kleine Gummifüße (satt auf z = 0) ---
+_foot = cyl(0.011, 0.008, segs=10, z0=0)
+feet = [
+    _foot | move(-0.072, -0.072, 0),
+    _foot | move( 0.072, -0.072, 0),
+    _foot | move(-0.072,  0.072, 0),
+    _foot | move( 0.072,  0.072, 0),
+] | mat("rubber_dark", color=(0.14, 0.14, 0.15), roughness=0.82)
+
+# --- 2. Keilförmiges Gehäuse in 90er-Beige/Kieselgrau ---
+_base_pts = [
+    (-0.095, 0.006),
+    ( 0.095, 0.006),
+    ( 0.095, 0.036),
+    (-0.095, 0.088),
+]
+# Profil in XY definieren und dann nach oben/vorn ausrichten:
+# Einfacher und sehr sauber über loft (z-Schichten)
+_body_loft = loft([
+    (0.006, [(-0.092, -0.095), (0.092, -0.095), (0.092, 0.095), (-0.092, 0.095)]),
+    (0.036, [(-0.090, -0.092), (0.090, -0.092), (0.090, 0.092), (-0.090, 0.092)]),
+    (0.088, [(-0.082,  0.010), (0.082,  0.010), (0.082, 0.086), (-0.082, 0.086)]),
+], segs=24)
+
+# Gabel-Aussparung für den Hörer an der oberen Rückseite (+Y)
+_cradle_cut = box(0.180, 0.046, 0.022, at=(0, 0.048, 0.090))
+body = (_body_loft | cut(_cradle_cut))
+  | smooth(35)
+  | mat("phone_beige", color=(0.76, 0.72, 0.63), roughness=0.46)
+
+# Kleine Gabelschalter (zwei dunkle Nippel in der Hörermulde)
+_hook_l = box(0.014, 0.010, 0.014, at=(-0.036, 0.048, 0.083))
+_hook_r = box(0.014, 0.010, 0.014, at=( 0.036, 0.048, 0.083))
+hooks = union([_hook_l, _hook_r])
+  | mat("phone_key_dark", color=(0.24, 0.23, 0.22), roughness=0.52)
+
+# --- 3. Schräges Tastenfeld (3×4 Zifferntasten) ---
+# Normale der geneigten Front von (y=-0.092, z=0.036) nach (y=0.010, z=0.088):
+# dy = 0.102, dz = 0.052 -> Winkel ~27 deg
+_keys = [
+    box(0.017, 0.014, 0.012, at=(0, 0, 0))
+      | move(((i % 3) - 1) * 0.027, ((i // 3) - 1.5) * 0.020, 0)
+      | rot(27, 0, 0)
+      | move(0, -0.049, 0.058)
+    for i in range(12)
+]
+keypad = _keys | mat("phone_key_grey", color=(0.42, 0.41, 0.39), roughness=0.44)
+
+# Rote Wahlwiederholungs-/Speichertaste links neben dem Block
+red_key = box(0.016, 0.014, 0.012, at=(0, 0, 0))
+  | rot(27, 0, 0)
+  | move(-0.060, -0.056, 0.055)
+  | mat("phone_btn_red", color=(0.72, 0.22, 0.18), roughness=0.42)
+
+# Kleines Beschriftungsfeld / Nummernschild oberhalb der Tasten
+label_strip = box(0.096, 0.018, 0.005, at=(0, 0, 0))
+  | rot(27, 0, 0)
+  | move(0, -0.004, 0.081)
+  | mat("label_cream", color=(0.90, 0.88, 0.82), roughness=0.62)
+
+# --- 4. Aufgelegter Hörer (quer in X über der Mulde bei y = 0.048) ---
+_hs_bar = box(0.145, 0.036, 0.028, at=(0, 0, 0))
+  | bevel(vertical, 0.010, segs=2)
+  | bevel(top_rim, 0.008, segs=2)
+  | move(0, 0.048, 0.106)
+_hs_l = box(0.052, 0.048, 0.038, at=(-0.086, 0.048, 0.098))
+  | bevel(vertical, 0.014, segs=2)
+  | bevel(top_rim, 0.010, segs=2)
+_hs_r = box(0.052, 0.048, 0.038, at=( 0.086, 0.048, 0.098))
+  | bevel(vertical, 0.014, segs=2)
+  | bevel(top_rim, 0.010, segs=2)
+handset = union([_hs_bar, _hs_l, _hs_r])
+  | smooth(35)
+  | mat("phone_beige_light", color=(0.80, 0.76, 0.67), roughness=0.42)
+
+# --- 5. Kurzes Spiralkabel-Stück links vom Hörer zum Gehäuse ---
+_cord_pts = [
+    (-0.092,  0.048, 0.084),
+    (-0.108,  0.030, 0.068),
+    (-0.114,  0.006, 0.042),
+    (-0.108, -0.024, 0.026),
+    (-0.086, -0.046, 0.024),
+]
+cord = tube(_cord_pts, 0.006, segs=10)
+  | mat("phone_cord", color=(0.20, 0.19, 0.18), roughness=0.72)

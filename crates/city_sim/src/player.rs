@@ -47,10 +47,12 @@ pub(crate) mod mailbox;
 pub(crate) mod recap;
 mod shop;
 mod start;
+pub(crate) mod tenants;
 pub(crate) mod till;
 mod view;
 pub(crate) use autopilot::{by_hand, is_on_autopilot};
 pub use door::OpenDoors;
+pub use estate::bills::Bill;
 pub use estate::repair::{HouseDefect, RepairError, RepairState};
 pub use estate::{Estate, EstateRules, House, HouseOffer};
 pub use gig::{
@@ -232,6 +234,10 @@ impl SimWorld {
         }
         // Zuletzt: Was er schon meldete oder beauftragte, zählt für den Aushang von heute.
         gig::post_day(world, now);
+        if start.house.is_some() {
+            // Derselbe Kauf wie am Aushang, nur ohne Weg dorthin.
+            estate::buy(world, now).expect("Haus wurde vorab geprüft");
+        }
         // Gibt es schon eine Pose, gilt sie ab jetzt und nicht erst im nächsten
         // gerechneten Tick: Den dürfte der Ereignissprung verschieben.
         follow_pose(world);
@@ -341,6 +347,7 @@ pub(crate) fn follow_pose(world: &mut World) {
     }
     world.entity_mut(entity).insert(Location { place });
     crate::climate::refresh_agent(world, entity);
+    estate::repair::discover(world);
 }
 
 /// Ort des Agenten; `None` auch, wenn es ihn nicht mehr gibt.

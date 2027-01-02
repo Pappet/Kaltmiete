@@ -1,0 +1,35 @@
+# Schaufenster (props/building/window_shop.glb)
+# Kaltmiete Basic Asset – Schmaler Metallrahmen wie an der Ladentür, darüber ein flaches Oberlicht,
+# für die Öffnung 1,50 × 1,60 m in einer 0,20 m dicken Wand. Ohne Scheibe: Die steht schon in der
+# Graubox (y = ±0,01).
+# z = 0 ist die Unterkante der Öffnung, nicht der Boden. Nur die Nase des Simses ragt über die
+# Wand hinaus, 4 cm nach außen.
+# Ausrichtung: -Y ist außen (+Z in glTF). Außen und innen sind getrennte Teile, die sich bei
+# y = 0 berühren: Jede Hälfte liegt im Licht ihrer Seite.
+
+w = 1.50
+h = 1.60
+
+def _lights(d) = union([
+  box(1.420, d, 1.185, at=(0, 0, 0.6525)),
+  box(1.420, d, 0.275, at=(0, 0, 1.4225)),
+])
+
+frame_out = box(w, 0.030, h, at=(0, -0.015, h/2))
+  | cut(_lights(0.100))
+  | mat("shop_anthracite", color=(0.20, 0.24, 0.26), metallic=0.35, roughness=0.42)
+
+frame_in = box(w, 0.030, h, at=(0, 0.015, h/2))
+  | cut(_lights(0.100))
+  | mat("shop_anthracite", color=(0.20, 0.24, 0.26), metallic=0.35, roughness=0.42)
+
+# Auslagebrett innen, bündig mit der Wand
+board = box(w, 0.070, 0.030, at=(0, 0.065, 0.015))
+  | mat("window_board_oak", color=(0.58, 0.41, 0.25), roughness=0.65)
+
+# Sims außen: Blech mit Gefälle
+ledge = union([
+  extrude2d([(-0.110, 0), (-0.025, 0), (-0.025, 0.034), (-0.110, 0.018)], -w/2, w/2)
+    | rot(90, 0, 90),
+  box(1.58, 0.040, 0.038, at=(0, -0.120, -0.001)),
+]) | mat("window_ledge_zinc", color=(0.55, 0.57, 0.58), metallic=0.45, roughness=0.55)

@@ -53,6 +53,7 @@ use crate::furniture::FurnitureView;
 use crate::graybox::ViewCut;
 use crate::intent_log::{OutgoingPose, ViewPose};
 use crate::lapse::Resting;
+use crate::letting::Lettings;
 use crate::post::Post;
 use crate::till::Desk;
 use crate::tram::{self, OnStreet};
@@ -386,23 +387,26 @@ fn grab(
 }
 
 /// Maus und Pfeiltasten zu Blick, je Frame. Die Maus zählt bei freiem Zeiger nur
-/// mit der rechten Taste, die Pfeile immer. Pfeil hoch und runter gelten dem Postfach oder
-/// der Weckzeit, solange deren Kasten offen ist, und alle vier der Kasse, solange jemand
+/// mit der rechten Taste, die Pfeile immer. Pfeil hoch und runter gelten dem Postfach, der
+/// Vermietung oder der Weckzeit, solange deren Kasten offen ist, und alle vier der Kasse, solange jemand
 /// bezahlt.
 pub fn look(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, buttons): (Res<ButtonInput<KeyCode>>, Res<ButtonInput<MouseButton>>),
     motion: Res<AccumulatedMouseMotion>,
-    buttons: Res<ButtonInput<MouseButton>>,
     (window, desk): (ViewWindow, Option<Res<Desk>>),
     (post, resting): (Option<Res<Post>>, Option<Res<Resting>>),
+    lettings: Option<Res<Lettings>>,
     mut player: ResMut<Player>,
 ) {
     let mut turn = arrow_turn(&keys, &window, time.delta_secs());
     if desk.is_some_and(|d| d.busy()) {
         turn = Vec2::ZERO;
     }
-    if post.is_some_and(|p| p.open) || resting.is_some_and(|r| r.panel.is_some()) {
+    if post.is_some_and(|p| p.open)
+        || lettings.is_some_and(|l| l.open)
+        || resting.is_some_and(|r| r.panel.is_some())
+    {
         turn.y = 0.0;
     }
     if player.captured || buttons.pressed(MouseButton::Right) {

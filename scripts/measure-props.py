@@ -23,8 +23,8 @@ HEADROOM = 2.0
 OVERHANG = 0.15
 # Schmaler darf sie nicht sein, sonst verschwindet sie im Raster der Navigation (Notiz 0036).
 MIN_FOOT = 0.12
-# Türblätter hängen an Türen, Mützen sitzen auf Köpfen.
-DOOR_LEAF = "door_"
+# Türblätter hängen an Türen, Rahmen stecken in Fenstern, Mützen sitzen auf Köpfen.
+FITTED = ("door_", "window_")
 
 HEAD = """\
 // Katalog der Kulisse (Notiz 0075): alle Props, die sich ohne Funktion aufstellen lassen.
@@ -124,8 +124,8 @@ def main():
     sources = sorted((ROOT / "assets/sources/props").rglob("*.sculta"), key=lambda p: p.stem)
     lines = []
     for source in sources:
-        leaf = source.parent.name == "building" and source.stem.startswith(DOOR_LEAF)
-        if leaf or source.parent.name == "clothing":
+        fitted = source.parent.name == "building" and source.stem.startswith(FITTED)
+        if fitted or source.parent.name == "clothing":
             continue
         model = source.relative_to(ROOT / "assets/sources").with_suffix(".glb")
         built = ROOT / "assets" / model

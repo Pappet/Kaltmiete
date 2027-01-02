@@ -102,6 +102,15 @@ impl Mini {
         &district.place_meta(place).unwrap().kind
     }
 
+    /// Gehen die Lampen beider Orte zusammen an? Das gilt für alle Stockwerke eines
+    /// Treppenhauses.
+    fn together(&self, a: PlaceId, b: PlaceId) -> bool {
+        let district = self.registry.district_layout(DISTRICT).unwrap();
+        let [a, b] = [a, b].map(|p| district.place_meta(p).unwrap());
+        let stairs = a.kind == "stairwell" && b.kind == "stairwell";
+        a.id == b.id || stairs && a.building_id == b.building_id
+    }
+
     /// Raum, in dessen Rechteck und Stockwerk die Kapsel steht, ohne
     /// `place_at_mm`. Nur für Kapseln, die nicht auf einer Treppe sind.
     fn room_around(&self, v: &AgentVisual) -> Option<PlaceId> {
@@ -200,7 +209,7 @@ fn raumlicht_in_mini() {
     }
 }
 
-/// Wer Schalter selbst bedient, macht nur im Treppenhaus Licht. In einem Zimmer bleibt die
+/// Wer Schalter selbst bedient, macht nur im Treppenhaus von selbst Licht. In einem Zimmer bleibt die
 /// Lampe, wie sie ist, und seine Stellung geht vor, auch gegen Bewohner und Tageslicht.
 #[test]
 fn der_spieler_schaltet_selbst() {
@@ -234,6 +243,42 @@ fn der_spieler_schaltet_selbst() {
     let (stairs, hand, _) = at("a_stairs_0");
     let l = find(mini.lights_by(&empty, night, hand, |_| None), stairs);
     assert!(l.on && !l.attended);
+}
+
+/// Steht jemand auf einem Stockwerk, geht im ganzen Treppenhaus das Licht an, aber weder im
+/// Keller noch im Nachbarhaus. Umgekehrt macht der Keller im Treppenhaus keins. Mittags bleiben
+/// Stockwerke mit Tageslicht dunkel geschaltet.
+#[test]
+fn zeitlicht_gilt_fuer_das_ganze_treppenhaus() {
+    let mini = Mini::new();
+    let empty = Scene {
+        agents: Vec::new(),
+        counters: Default::default(),
+        clock: String::new(),
+    };
+    let on = |key: &str, hour| {
+        let foot = mm(mini.layout.place(mini.place(key)).unwrap().rect.center());
+        let at = SimTime::at(DAY, hour, 0);
+        let lights = mini.lights(&empty, at, Some(foot)).into_iter();
+        lights
+            .filter(|l| l.on)
+            .map(|l| l.place)
+            .collect::<BTreeSet<_>>()
+    };
+    let keys = |keys: &[&str]| keys.iter().map(|k| mini.place(k)).collect::<BTreeSet<_>>();
+    let house_a = keys(&["a_stairs_0", "a_stairs_1", "a_stairs_2"]);
+    for floor in ["a_stairs_0", "a_stairs_1", "a_stairs_2"] {
+        assert_eq!(on(floor, 5), house_a, "{floor}");
+    }
+    assert_eq!(on("c_stairs_1", 5), keys(&["c_stairs_0", "c_stairs_1"]));
+    assert_eq!(on("a_cellar", 5), keys(&["a_cellar"]));
+    for l in mini.lights(&empty, SimTime::at(DAY, 12, 0), None) {
+        let bright = l.share >= city_scene::light::LIGHT_BELOW;
+        let noon = on("a_stairs_0", 12).contains(&l.place);
+        if house_a.contains(&l.place) {
+            assert_eq!(noon, !bright, "{} ‰", l.share);
+        }
+    }
 }
 
 /// Öffnungszeiten allein machen keinen Laden: Darf nur Personal in den Kiosk,
@@ -298,6 +343,7 @@ fn licht_folgt_der_position() {
                 && lights
                 && alone(here)
                 && empty(v.place)
+                && !mini.together(here, v.place)
                 && indoor(here)
                 && indoor(v.place))
             .then(|| (here, v.place, v.label.clone()))
@@ -381,7 +427,7 @@ fn jede_kapsel_steht_in_einem_ort() {
                 let on = if switched {
                     using.contains(&l.place)
                 } else {
-                    present
+                    rooms.iter().any(|&p| mini.together(p, l.place))
                 };
                 assert_eq!((l.on, l.passing), (on, switched && present), "{}", s.clock);
                 passing += usize::from(present && !on);

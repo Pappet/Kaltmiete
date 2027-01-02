@@ -48,7 +48,8 @@ fn kamerafahrt_kommt_ueberall_vorbei() {
             | ScenarioIntent::PayArrears { .. }
             | ScenarioIntent::AdvertiseFlat { .. }
             | ScenarioIntent::AnswerApplicant { .. }
-            | ScenarioIntent::StandAt { .. } => None,
+            | ScenarioIntent::StandAt { .. }
+            | ScenarioIntent::PayBill { .. } => None,
         })
         .collect();
     assert_eq!(visited, all);
