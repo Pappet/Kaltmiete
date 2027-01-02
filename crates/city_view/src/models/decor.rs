@@ -2,8 +2,8 @@
 //!
 //! Derselbe Weg wie bei den Möbeln ([`super`]): beim Start gelesen, je (Gebäude, Stockwerk,
 //! Oberfläche) zusammengeführt, im Licht des Raums, Schatten aus groben Formen. Schnitt und
-//! Taste `M` wirken über [`FurnitureItem`]. Anders als Möbel ist jeder Raum für sich, draußen
-//! jedes Feld von [`CELL_MM`]: So lässt [`crate::sight`] weg, was hinter Wänden liegt.
+//! Taste `M` wirken über [`FurnitureItem`]. Wie bei den Möbeln ist jeder Raum für sich
+//! ([`Spot`]): So lässt [`crate::sight`] weg, was hinter Wänden liegt.
 //!
 //! Was an einer Lampe leuchtet ([`LAMPS`]), leuchtet so stark wie das Licht ihres Raums
 //! (Notiz 0085).
@@ -14,7 +14,6 @@
 use city_graybox::DecorPlacement;
 
 use super::*;
-use crate::sight::{InRoom, Node};
 
 /// Props, die mit dem Raumlicht an- und ausgehen, draußen mit der Dunkelheit. Alles andere
 /// Leuchtende (Anzeigen, Lämpchen, Glut) leuchtet immer.
@@ -33,9 +32,6 @@ const LAMPS: [&str; 12] = [
     "upper_cabinet",
     "wall_lamp_stairwell",
 ];
-
-/// Kante der Felder, in die die Kulisse draußen zerfällt.
-const CELL_MM: i32 = 8_000;
 
 /// Farbe der Kästen.
 const BOX_COLOR: Color = Color::srgb(0.62, 0.56, 0.48);
@@ -147,13 +143,6 @@ fn turn_any(rot: u16, v: Vec3) -> Vec3 {
     }
 }
 
-/// Hüllquader (kleinste und größte Ecke).
-fn hull(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
-    points.fold((Vec3::MAX, Vec3::MIN), |(min, max), p| {
-        (min.min(p), max.max(p))
-    })
-}
-
 fn origin(d: &DecorPlacement) -> Vec3 {
     d.origin_mm.map(mm_to_meters).into()
 }
@@ -164,17 +153,8 @@ fn level(d: &DecorPlacement) -> Level<'_> {
     (d.building.as_deref(), d.floor)
 }
 
-/// Raum eines Stücks; draußen `None` und sein Feld.
-type Spot = (Node, [i32; 2]);
-
 fn spot(d: &DecorPlacement) -> Spot {
-    match d.building {
-        Some(_) => (Some(d.place), [0; 2]),
-        None => {
-            let [x, _, z] = d.origin_mm.map(|mm| mm.div_euclid(CELL_MM));
-            (None, [x, z])
-        }
-    }
+    super::spot(d.building.is_some().then_some(d.place), d.origin_mm)
 }
 
 /// Woraus ein Mesh entsteht: Stockwerk, Raum, Oberfläche, Name des Materials und, wenn es an

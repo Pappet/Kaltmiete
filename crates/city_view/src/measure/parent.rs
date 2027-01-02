@@ -16,7 +16,7 @@ use bevy::log::DEFAULT_FILTER;
 
 use super::run::ABORTED;
 use super::table::{Header, Row, table};
-use super::{FULL_SECONDS, Gap, MeasureScene, SceneResult, scenes};
+use super::{FULL_SECONDS, Gap, MeasureScene, SceneResult, field_scenes, scenes};
 use crate::args::{Args, Measure};
 
 /// So lange darf eine Szene über ihr Messfenster hinaus brauchen: Laden, Warten
@@ -26,7 +26,10 @@ const PATIENCE: Duration = Duration::from_secs(300);
 /// Misst alle Szenen und druckt die Tabelle. Exit-Code 0, wenn jede Gate-Szene
 /// gültig gemessen ist, auch bei verfehltem Ziel.
 pub fn run_all(args: &Args, measure: &Measure) -> ExitCode {
-    let scenes = scenes(measure.daylight);
+    let scenes = match measure.field {
+        true => field_scenes(),
+        false => scenes(measure.daylight),
+    };
     let count = scenes.len();
     let minutes = (count as u32 * (measure.seconds + 12)).div_ceil(60);
     eprintln!(
@@ -270,6 +273,7 @@ fn save(dir: &Path, head: &Header, text: &str) -> std::io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::FIELD_SCENES;
     use super::super::table::tests::{head, result};
     use super::*;
     use crate::args;
@@ -330,7 +334,7 @@ mod tests {
             let list = [&["--messen", "5", "licht"], extra].concat();
             let given = args::parse(list.into_iter().map(str::to_owned)).unwrap();
             let measure = given.measure.clone().unwrap();
-            for scene in scenes(measure.daylight) {
+            for scene in scenes(measure.daylight).into_iter().chain(&FIELD_SCENES) {
                 let list = child_args(&given, &measure, scene, Path::new("a.json"));
                 // Ohne Wirkung, also steht es nicht im Aufruf.
                 assert!(!list.iter().any(|a| a == "--figuren"));
@@ -345,7 +349,7 @@ mod tests {
                     ..scene.args(given.clone())
                 };
                 assert_eq!(child, want);
-                assert_eq!(child.light, Some(scene.light));
+                assert_eq!((child.light, child.field), (Some(scene.light), scene.field));
             }
         }
     }
@@ -380,6 +384,42 @@ mod tests {
             assert_eq!(text.contains("Übersicht 12:00, Tageslicht"), daylight);
             assert!(text.contains("Gate-Szenen: erfüllt.**"), "{text}");
         }
+    }
+
+    /// Jede Gate-Szene steht direkt vor ihrem Gegenstück mit Lichtfeld, und die Tabelle
+    /// rechnet daraus die Mehrkosten.
+    #[test]
+    fn feld_misst_paare() {
+        let all = field_scenes();
+        assert_eq!(all.len(), 8);
+        for pair in all.chunks(2) {
+            let [plain, field] = pair else { panic!() };
+            assert!(plain.gate && !plain.field && !field.gate && field.field);
+            assert_eq!((plain.at, plain.scale), (field.at, field.scale));
+            assert_eq!((plain.view, plain.light), (field.view, field.light));
+        }
+        let of = |ms: f32| {
+            let rows = measure_all(&all, |i, scene| {
+                let mut r = result(60.0);
+                r.stats.mean_fps = 1_000.0 / if scene.field { ms } else { 10.0 };
+                match i {
+                    2 => Err(Gap::NoResult),
+                    _ => Ok(r),
+                }
+            });
+            table(&head(), &rows)
+        };
+        let text = of(10.3);
+        assert!(text.contains("| +0,30 ms |"), "{text}");
+        // Ein Paar fehlt, also steht das Ergebnis aus.
+        assert!(
+            text.contains("Mehrkosten höchstens 0,5 ms und 1-%-Tief mindestens 55 FPS: offen"),
+            "{text}"
+        );
+        assert!(
+            of(10.7).contains("Mehrkosten höchstens 0,5 ms und 1-%-Tief mindestens 55 FPS: nein")
+        );
+        assert!(!table(&head(), &[(all[0], Ok(result(60.0)))]).contains("Mehrkosten"));
     }
 
     /// Der Kopf nennt, was gilt, nicht was gelten soll. Ein Testbau ist kein

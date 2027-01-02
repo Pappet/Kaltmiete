@@ -35,6 +35,42 @@ impl Stage {
         layout.place_id(key).unwrap()
     }
 
+    /// Was den Blick und die Sonne aufhält, mit allen Decken und ohne Türen.
+    fn walls(&self) -> (Occluders, ViewCut) {
+        let whole = ViewCut {
+            floor: None,
+            covers: true,
+            levels: Vec::new(),
+        };
+        let mut world = World::new();
+        crate::graybox::spawn(
+            &mut world.commands(),
+            &mut Assets::default(),
+            &mut Assets::default(),
+            self.registry.district("mini").unwrap(),
+            self.registry.district_layout("mini").unwrap(),
+            &self.gb,
+            whole.clone(),
+            None,
+            None,
+        );
+        world.flush();
+        (world.remove_resource().unwrap(), whole)
+    }
+
+    /// Alle Möbel und die Kulisse, mit Namen und Ort.
+    fn things(&self) -> Vec<(&str, PlaceId, InRoom)> {
+        let decor = self.furnishing.decor.iter();
+        let decor = decor.map(|d| (d.key.as_str(), d.place, part(d)));
+        let boxes = self.furnishing.boxes.iter().map(|b| {
+            let hull = [b.min_mm, b.max_mm].map(|c| Vec3::from(c.map(mm_to_meters)));
+            let node = b.building.is_some().then_some(b.place);
+            let part = InRoom::new(node, (hull[0], hull[1]), false);
+            (b.object.as_str(), b.place, part)
+        });
+        decor.chain(boxes).collect()
+    }
+
     fn doors(&self) -> Vec<Door> {
         let (def, layout) = (
             self.registry.district("mini").unwrap(),
@@ -80,29 +116,11 @@ fn hallway() -> (Vec3, Mat4) {
 }
 
 /// Wohin ein Blick frei ist, das gilt als zu sehen: aus jedem Raum in viele Richtungen, zu
-/// jedem Stück der Kulisse, mit geschlossenen und mit offenen Türen.
+/// jedem Möbel und jedem Stück der Kulisse, mit geschlossenen und mit offenen Türen.
 #[test]
 fn nichts_sichtbares_fehlt() {
     let stage = Stage::new();
-    let whole = ViewCut {
-        floor: None,
-        covers: true,
-        levels: Vec::new(),
-    };
-    let mut world = World::new();
-    crate::graybox::spawn(
-        &mut world.commands(),
-        &mut Assets::default(),
-        &mut Assets::default(),
-        stage.registry.district("mini").unwrap(),
-        stage.registry.district_layout("mini").unwrap(),
-        &stage.gb,
-        whole.clone(),
-        None,
-        None,
-    );
-    world.flush();
-    let walls = world.remove_resource::<Occluders>().unwrap();
+    let (walls, whole) = stage.walls();
     let doors = stage.doors();
     let mut eyes: Vec<Vec3> = Vec::new();
     for (rect, floor) in stage.sight.rooms.values() {
@@ -123,6 +141,8 @@ fn nichts_sichtbares_fehlt() {
         }
     }
     eyes.extend((0..6).map(|i| Vec3::new(12.0, 1.9 + 0.5 * i as f32, -4.2)));
+    let things = stage.things();
+    assert!(things.len() > stage.furnishing.decor.len() + 100);
     let (mut free, mut missing) = (0, 0);
     for (i, eye) in eyes.into_iter().enumerate() {
         for turn in 0..4 {
@@ -131,9 +151,8 @@ fn nichts_sichtbares_fehlt() {
             let Some(seen) = stage.sight.seen(eye, clip, |_| !open) else {
                 continue;
             };
-            for d in &stage.furnishing.decor {
-                let part = part(d);
-                let shown = stage.sight.shows(&seen, &part);
+            for (name, _, part) in &things {
+                let shown = stage.sight.shows(&seen, part);
                 let (min, max) = part.hull;
                 let to = [(min + max) / 2.0, min.lerp(max, 0.95), max.lerp(min, 0.95)];
                 for to in to {
@@ -148,7 +167,7 @@ fn nichts_sichtbares_fehlt() {
                         free += 1;
                         if !shown {
                             missing += 1;
-                            println!("{} von {eye} aus, Türen offen: {open}", d.key);
+                            println!("{name} von {eye} aus, Türen offen: {open}");
                         }
                     }
                 }
@@ -168,13 +187,13 @@ fn geschlossene_tueren_verdecken() {
     let seen = stage.sight.seen(eye, clip, |_| true).unwrap();
     let hall = stage.place("a_stairs_0");
     assert!(seen.nodes.contains_key(&Some(hall)) && seen.nodes.contains_key(&None));
-    let all = stage.furnishing.decor.iter();
-    let shown = all.filter(|d| stage.sight.shows(&seen, &part(d)));
     let layout = stage.registry.district_layout("mini").unwrap();
-    let in_house = shown.filter(|d| d.building.as_deref() == Some("house_a"));
-    for d in in_house {
-        let unit = layout.place_meta(d.place).unwrap().unit_kind;
-        assert_ne!(unit, Some(city_content::UnitKind::Apartment), "{}", d.key);
+    let all = stage.things();
+    for (name, place, _) in all.iter().filter(|t| stage.sight.shows(&seen, &t.2)) {
+        let meta = layout.place_meta(*place).unwrap();
+        let in_house = meta.building_id.as_deref() == Some("house_a");
+        let flat = meta.unit_kind == Some(city_content::UnitKind::Apartment);
+        assert!(!(in_house && flat), "{name}");
     }
     let home = stage.place("a_flat_2_room");
     let open = stage.sight.seen(eye, clip, |_| false).unwrap();
@@ -205,6 +224,58 @@ fn sonne_durch_den_raum() {
     assert!(!open.sun_crosses(room, sun(0.5), |_| true));
     assert!(!sight(Some(7)).sun_crosses(room, sun(0.25), |_| true));
     assert!(sight(Some(7)).sun_crosses(room, sun(0.25), |_| false));
+}
+
+/// Ein Stück, das die Sonne trifft und dessen Schatten aus seinem Raum hinausfällt, wirft ihn
+/// auch, wenn der Raum nicht zu sehen ist.
+#[test]
+fn kein_schatten_von_nebenan_fehlt() {
+    let stage = Stage::new();
+    let (walls, whole) = stage.walls();
+    let (mut out, mut missing) = (0, 0);
+    for turn in 0..24 {
+        for down in [0.15, 0.3, 0.5, 0.8, 1.3, 2.4] {
+            let turn = (15.0 * turn as f32 + 3.0).to_radians();
+            let sun = Vec3::new(turn.cos(), -down, turn.sin()).normalize();
+            let mut casts = BTreeMap::new();
+            for (name, place, part) in stage.things() {
+                let Some((rect, floor)) = stage.sight.rooms.get(&place) else {
+                    continue;
+                };
+                if !stage.sight.holds(part.node, part.hull) {
+                    continue;
+                }
+                let low = mm_to_meters(floor_elevation_mm(*floor));
+                let (min, max) = part.hull;
+                for at in [(min + max) / 2.0, min.lerp(max, 0.95), max.lerp(min, 0.95)] {
+                    // Knapp hinter der Wand, dem Boden oder der Decke seines Raums.
+                    let room = [(rect.x0, rect.x1), (rect.y0, rect.y1)]
+                        .map(|(a, b)| (mm_to_meters(a) - 0.15, mm_to_meters(b) + 0.15));
+                    let (y0, y1) = (low - 0.15, low + 3.0);
+                    let ends = [
+                        (at.x, sun.x, room[0]),
+                        (at.y, sun.y, (y0, y1)),
+                        (at.z, sun.z, room[1]),
+                    ];
+                    let far = ends.map(|(p, d, (a, b))| (if d > 0.0 { b - p } else { a - p }) / d);
+                    let beyond = at + sun * far.into_iter().fold(f32::MAX, f32::min);
+                    let free = |to| !walls.blocks(&whole, at, to);
+                    if free(at - 100.0 * sun) && free(beyond) {
+                        out += 1;
+                        let kept = *casts
+                            .entry(part.node)
+                            .or_insert_with(|| stage.sight.sun_crosses(part.node, sun, |_| false));
+                        if !kept {
+                            missing += 1;
+                            println!("{name}, Sonne {sun}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{out} Schatten nach nebenan");
+    assert!(out > 100 && missing == 0, "{missing} von {out}");
 }
 
 /// Steckt das Auge in einem Haus, aber in keinem Raum, wird alles gezeichnet.

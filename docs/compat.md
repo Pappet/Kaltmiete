@@ -761,6 +761,10 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   Übersicht 12:00, Übersicht 08:00 und Treppenhaus 08:00 in First-Person, je mit
   Tageslicht und mit festem Licht, zusammen etwa zwölf Minuten. Sie zählen nicht fürs
   Gate. Der Kopf der Tabelle nennt das Licht.
+- **Lichtfeld (Notiz 0101):** `--messen feld` (oder `--messen 60 feld`) misst stattdessen die vier
+  Gate-Szenen je zweimal, ohne und gleich danach mit Lichtfeld, zusammen etwa zehn Minuten. Eine
+  eigene Tabelle nennt die Mehrkosten je Bild und ob sie unter 0,5 ms bleiben. `--lichtfeld`
+  zeigt dasselbe Licht im Spiel, am besten nachts in einem Flur.
 - **Ziel:** 1-%-Tief mindestens 55 FPS in den vier Gate-Szenen. Das 1-%-Tief ist
   das Mittel der langsamsten 1 % aller Bilder.
 - **Bedingungen:** Release, mindestens 1920 × 1080, MSAA 4, Schatten, volle 60 s.
@@ -831,7 +835,8 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   - Gesucht werden Abstände von 0,25 bis 10 s, mit mindestens sechs Schlägen im Messfenster.
 - **Gezeichnet:** Die letzte Tabelle zählt je Szene einmal beim Einlaufen Meshes und Dreiecke je
   Gruppe (Graubox, Möbel, Kulisse, Türen, Figuren), auch die für die Schattenkarte, und die
-  Zeichenaufrufe. In First-Person fehlt Kulisse, die hinter Wänden liegt (Notiz 0075).
+  Zeichenaufrufe. In First-Person fehlen Möbel und Kulisse, die hinter Wänden liegen (Notizen 0055
+  und 0075).
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
