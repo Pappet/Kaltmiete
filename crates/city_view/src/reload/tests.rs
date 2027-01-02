@@ -50,20 +50,20 @@ pub(crate) fn args(dir: &Path) -> Args {
 
 /// Das ganze Spiel beim Start, im Menü, ohne zu zeichnen. Figuren sind die der Tests.
 pub(crate) fn program(dir: &Path) -> App {
-    program_with(dir, FigureSet::default())
+    program_with(&args(dir), FigureSet::default(), |_| {})
 }
 
-fn program_with(dir: &Path, figures: FigureSet) -> App {
-    let args = args(dir);
-    let mut app = view_app_with(60.0, false, true, |app| {
+/// Wie [`program`] mit diesen Parametern; `more` ergänzt die App vor dem ersten Bild.
+pub(crate) fn program_with(args: &Args, figures: FigureSet, more: impl FnOnce(&mut App)) -> App {
+    let mut app = view_app_with(60.0, false, !args.observe, |app| {
         // `setup` bringt seine eigene Kamera mit.
         let mut cams = app
             .world_mut()
             .query_filtered::<Entity, With<crate::camera::FlyCam>>();
         let old = cams.single(app.world()).unwrap();
         app.world_mut().despawn(old);
-        let scenario = crate::read_scenario(&args).unwrap();
-        let built = crate::build(&args, scenario, SimTime::ZERO, |_| ModelSet::default());
+        let scenario = crate::read_scenario(args).unwrap();
+        let built = crate::build(args, scenario, SimTime::ZERO, |_| ModelSet::default());
         let (content, mut sim, _, models) = built.unwrap();
         let mut clock = Clockwork::new(TimeScale::X1);
         clock.set_scale(&mut sim, TimeScale::X1);
@@ -82,7 +82,7 @@ fn program_with(dir: &Path, figures: FigureSet) -> App {
                 args: args.clone(),
                 cam: CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO),
             })
-            .insert_resource(Session::new(&args).unwrap())
+            .insert_resource(Session::new(args).unwrap())
             .insert_resource(Menu::start())
             .add_plugins((DoorsPlugin, AgentsPlugin, FiguresPlugin, DaylightPlugin))
             .add_plugins((AimPlugin, LocksPlugin, ActPlugin, PostPlugin, LapsePlugin))
@@ -102,6 +102,7 @@ fn program_with(dir: &Path, figures: FigureSet) -> App {
                 )
                     .chain(),
             );
+        more(app);
     });
     frames(&mut app, 3);
     app
@@ -426,7 +427,7 @@ fn figuren_nach_dem_laden() {
     let path = saved(&dir.0, "tag_5_18_uhr", |_| {});
     // Auch Ausgezogene haben eine Figur.
     let moving = moving_out(&dir.0);
-    let mut app = program_with(&dir.0, crate::figures::tests::mini_set());
+    let mut app = program_with(&args(&dir.0), crate::figures::tests::mini_set(), |_| {});
     let mut before = Vec::new();
     for (round, path) in [&path, &path, &moving, &moving, &path].iter().enumerate() {
         load(&mut app, path);

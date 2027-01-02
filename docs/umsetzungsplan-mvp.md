@@ -66,10 +66,14 @@ M5 wird regulärer Teil von Phase 5.
 - [x] Mit dem beschleunigten Balancing-Profil (`balance_mvp.ron`) führt ein
       Testdurchlauf vom Mieter zum Eigentümer dieses Hauses mit mindestens einer
       vermieteten Wohnung. *Beleg:* Test `mieter_zum_vermieter`, Seeds 1–8 (Notiz 0104).
-- [ ] Defekte in der eigenen Wohnung bzw. im eigenen Haus lassen sich selbst
+- [x] Defekte in der eigenen Wohnung bzw. im eigenen Haus lassen sich selbst
       reparieren (automatisch) oder per Handwerker-Auftrag beheben.
-- [ ] Inserat → Bewerber → Mietvertrag → wöchentliche Mieteinnahme läuft ohne
+      *Festgelegt (Peter, 2027-01-02):* So gebaut reicht es: im eigenen Haus beides, in der
+      Mietwohnung meldet der Spieler den Mangel dem Vermieter.
+- [x] Inserat → Bewerber → Mietvertrag → wöchentliche Mieteinnahme läuft ohne
       manuelle Eingriffe; der Mieter ist ein normaler Bewohner mit Job.
+      *Festgelegt (Peter, 2027-01-02):* Inserieren und Auswählen macht der Spieler selbst, danach
+      läuft alles von allein.
 - [x] Ein vernachlässigter Mangel senkt die Zufriedenheit des Mieters bis zum
       Auszug; ein behobener nicht. *Beleg:* Tests `hauspflege` und `mieter`, Seeds 1–5
       (Notizen 0103 und 0100).
@@ -330,11 +334,11 @@ Ziel: Der Schritt vom Mieter zum Eigentümer ist einmal vollständig spielbar.
 | 5.1 | Maklerbüro (aus M1) mit festem Angebot für Haus C: Kaufpreis und vorgegebene Finanzierung (feste Wochenrate) – umgesetzt (Notiz 0093, dort auch die Aufteilung von M5 in Pull Requests): Angebot per Post und am Aushang, sobald 1.320 € in der Kasse sind; 4.000 € Kaufpreis, 1.000 € Anzahlung, 8 % Nebenkosten, dann 30 Wochen zu 100 € an den Verkäufer. Nach der dritten offenen Rate geht das Haus ohne Restschuld zurück. Vorlage `start/makler.ron`. Vorläufig, Frage an Peter: acht Punkte in Notiz 0093 | [H] |
 | 5.2 | Eigentumsübergang: bestehende Mietverträge, Konten, Grundsteuer – umgesetzt (Notiz 0093): Verträge, Rückstände, Kautionsanspruch und offene Mängel gehen mit dem Kauf über, ab dem nächsten Montag fließen Miete, Nebenkosten, Grundsteuer und Rate. Ohne Spieler bleibt jeder Hash gleich. Szenario `hauskauf_29_tage` in CI | [H] |
 | 5.3 | Reparatur in eigenen Gebäuden: selbst (automatisch, Werkzeug und Ersatzteil aus dem Kiosk) oder Handwerker-Auftrag – umgesetzt (Notiz 0097): Mängel kommen als Post, im Postfach wählt er den Handwerker, der danach eine Rechnung mit drei Tagen Frist schreibt, oder `J` für selbst. Leere Wohnungen darf er betreten und findet Mängel dort nur selbst. Der Autopilot bestellt, sobald das Geld reicht. Neun Punkte festgelegt (Peter, 2027-01-01), zwei vorläufig, siehe Notiz 0097 | [H] |
-| 5.4 | Inserat, Bewerber-Generator aus der Außenwelt, Auswahl im Nachrichten-Overlay, Mietvertrag, Einzug – umgesetzt (Notiz 0098): Der Spieler inseriert leere Wohnungen in seinem Haus, täglich melden sich 0 bis 4 Haushalte, nach der Zusage zieht einer am Montag um 18:00 ein und zahlt Kaution und erste Woche. Szenario `vermietung_29_tage` in CI. Im Spiel öffnet `M` Wohnungen und Bewerber im Vergleich. Vorläufig, Frage an Peter: acht Punkte in Notiz 0098 | [H] / [P] |
+| 5.4 | Inserat, Bewerber-Generator aus der Außenwelt, Auswahl im Nachrichten-Overlay, Mietvertrag, Einzug – umgesetzt (Notiz 0098): Der Spieler inseriert leere Wohnungen in seinem Haus, täglich melden sich 0 bis 4 Haushalte, nach der Zusage zieht einer am Montag um 18:00 ein und zahlt Kaution und erste Woche. Szenario `vermietung_29_tage` in CI. Im Spiel öffnet `M` Wohnungen und Bewerber im Vergleich. Alle Fragen dazu sind entschieden | [H] / [P] |
 | 5.5 | Mängelmeldungen der Mieter an den Spieler; Mietminderung und Auszug bei Vernachlässigung – umgesetzt (Notizen 0097 und 0100): Meldung, Minderung, Warnung vor dem Auszug, Kündigung und Auszug kommen als Post. Die Regeln sind die von Notiz 0047. Test `mieter` in CI, fünf Seeds über sechs Wochen. Zwei Punkte festgelegt (Peter, 2027-01-01), zwei vorläufig, siehe Notiz 0100 | [H] |
 | 5.6 | Beschleunigtes Profil `content/balance_mvp.ron` (erstes Haus in rund 7 Spieltagen) – umgesetzt (Notiz 0099): Es ändert nur die Anzahlung (0 statt 1.000 €), der Testspieler kauft auf den Seeds 1–8 an Tag 8. Wählen mit `--balance mvp` oder im Szenario; Szenario `balance_mvp_29_tage` in CI. Was von den Mieten bleibt, zählt gegen die Sozialleistung (Test `leistung`). Anzahlung, Nebenjobs und Anrechnung hat Peter am 2027-01-01 festgelegt | [H] |
 | 5.7 | Szenario „Vom Mieter zum Vermieter“ headless mit Autopilot und beschleunigtem Profil – umgesetzt (Notiz 0104): `mieter_zum_vermieter_36_tage` in CI, dazu ein Test auf den Seeds 1–8. Ab Spielstart ohne Haus: Kauf an Tag 8, Einzug in C3 an Tag 15, eine Reparatur auf Rechnung, vier Mieten. Kauf, Inserat und Zusage stehen in `intents`, der Autopilot entscheidet sie nicht | [H] |
-| 5.8 | Szenario „Vernachlässigtes Haus“ und „Gepflegtes Haus“ – umgesetzt (Notiz 0103): 56 Tage mit demselben Haus und derselben kaputten Heizung. Vernachlässigt kündigt der Mieter an Tag 12 und zieht an Tag 19 aus, gepflegt bleibt er. Beide Szenarien und Test `hauspflege` in CI, Seeds 1–5. Frage an Peter: Ohne Stelle kostet Vernachlässigung nur 173 €, siehe Notiz 0103 | [H] |
+| 5.8 | Szenario „Vernachlässigtes Haus“ und „Gepflegtes Haus“ – umgesetzt (Notiz 0103): 56 Tage mit demselben Haus und derselben kaputten Heizung. Vernachlässigt kündigt der Mieter an Tag 12 und zieht an Tag 19 aus, gepflegt bleibt er. Beide Szenarien und Test `hauspflege` in CI, Seeds 1–5. Ohne Stelle kostet Vernachlässigung nur 173 €; so lassen (Peter, 2027-01-02) | [H] |
 | 5.9 | Spieltest der Kauf- und Vermietungsstrecke ab Szenario-Start | [P] |
 
 **Gate:** alle Abnahmekriterien **MVP-Vermieter** (Abschnitt 1).

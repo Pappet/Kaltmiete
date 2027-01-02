@@ -10,7 +10,7 @@
 //!           [--record DATEI] [--x1 20|24|30] [--licht tag|fest] [--lichtfeld]
 //!           [--kaesten] [--graubox] [--kapseln] [--figuren] [--assets DIR]
 //!           [--spielstaende DIR]
-//! city_view --messen [SEKUNDEN] [licht|feld] [--size BxH] [--msaa 1|4] [--no-shadows]
+//! city_view --messen [SEKUNDEN] [licht|spiel|feld] [gpu] [--laeufe N] [--gegen DATEI] [--size BxH] [--msaa 1|4] [--no-shadows]
 //!           [--kaesten] [--graubox] [--kapseln] [--figuren] [--assets DIR]
 //! ```
 //!
@@ -33,7 +33,9 @@ use std::path::PathBuf;
 use city_core::{SimTime, TimeScale};
 
 use crate::daylight::LightMode;
-use crate::measure::{FIELD_SCENES, FULL_SECONDS, LIGHT_SCENES, MeasureScene, SCENES};
+use crate::measure::{
+    FIELD_SCENES, FULL_SECONDS, GAME_SCENES, LIGHT_SCENES, MeasureScene, More, SCENES,
+};
 
 /// Standard-Starttag (1-basiert, Dienstag).
 pub const START_DAY: u64 = 2;
@@ -154,10 +156,16 @@ pub struct Args {
 pub struct Measure {
     /// Länge des Messfensters je Szene.
     pub seconds: u32,
-    /// Danach auch die Szenen mit Tageslicht (`--messen licht`).
-    pub daylight: bool,
+    /// Danach auch die Szenen mit Tageslicht oder mit Spiel (`--messen licht|spiel`).
+    pub more: More,
     /// Stattdessen die Gate-Szenen je ohne und mit Lichtfeld (`--messen feld`).
     pub field: bool,
+    /// Dazu die Zeiten der Grafikkarte je Durchgang (`--messen gpu`); zählt nicht fürs Gate.
+    pub gpu: bool,
+    /// So oft läuft alles hintereinander (`--laeufe`).
+    pub runs: u32,
+    /// Mit dieser früheren Messung vergleichen (`--gegen`).
+    pub against: Option<PathBuf>,
     /// Fenster mit so vielen echten Pixeln (`--size`), sonst Vollbild.
     pub size: Option<(u32, u32)>,
     /// Nur diese Szene, Ergebnis in die Datei (`--messszene`, `--messdatei`). So
@@ -165,9 +173,14 @@ pub struct Measure {
     pub scene: Option<(&'static MeasureScene, PathBuf)>,
 }
 
+/// Mehr Läufe auf einmal nimmt `--laeufe` nicht: Neun dauern schon eine Stunde.
+pub const MAX_RUNS: u32 = 9;
+
 /// Was neben `--messen` gilt; den Rest legen die Szenen fest.
-const MEASURE_OPTIONS: [&str; 11] = [
+const MEASURE_OPTIONS: [&str; 13] = [
     "--messen",
+    "--laeufe",
+    "--gegen",
     "--messszene",
     "--messdatei",
     "--size",
@@ -323,7 +336,7 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--bal
 [--no-shadows] [--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
 [--x1 20|24|30] [--licht tag|fest] [--lichtfeld] [--kaesten] [--graubox] [--kapseln] [--figuren] \
 [--assets DIR]\n\
-city_view --messen [SEKUNDEN] [licht|feld] [--size BxH] [--msaa 1|4] [--no-shadows] [--kaesten] [--graubox] \
+city_view --messen [SEKUNDEN] [licht|feld] [gpu] [--laeufe N] [--gegen DATEI] [--size BxH] [--msaa 1|4] [--no-shadows] [--kaesten] [--graubox] \
 [--kapseln] [--figuren] [--assets DIR]\n\
 --kapseln: Bewohner als Kapseln statt Figuren; --figuren: ohne Wirkung, Figuren sind der Standard";
 
@@ -333,7 +346,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut observer = false;
     let mut floor_given = false;
     let mut seen: Vec<String> = Vec::new();
-    let (mut seconds, mut daylight, mut field) = (None, false, false);
+    let (mut seconds, mut more, mut field, mut gpu) = (None, More::Nothing, false, false);
+    let (mut runs, mut against) = (None, None);
     let (mut scene, mut scene_out) = (None, None);
     let mut it = args.into_iter().peekable();
     while let Some(arg) = it.next() {
@@ -468,9 +482,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 out.scale_given = true;
             }
             "--messen" => {
-                let given = it.next_if(|v| !v.starts_with("--") && v != "licht" && v != "feld");
-                daylight = it.next_if(|v| v == "licht").is_some();
-                field = !daylight && it.next_if(|v| v == "feld").is_some();
+                let word = |v: &String| ["licht", "spiel", "feld", "gpu"].contains(&v.as_str());
+                let given = it.next_if(|v| !v.starts_with("--") && !word(v));
+                let what = it.next_if(|v| word(v) && v != "gpu");
+                more = match what.as_deref() {
+                    Some("licht") => More::Daylight,
+                    Some("spiel") => More::Game,
+                    _ => More::Nothing,
+                };
+                field = what.as_deref() == Some("feld");
+                gpu = it.next_if(|v| v == "gpu").is_some();
                 let valid = 1..=FULL_SECONDS;
                 seconds = Some(match given {
                     None => FULL_SECONDS,
@@ -481,14 +502,23 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                         .ok_or_else(|| {
                             format!(
                                 "--messen erwartet Sekunden je Szene von 1 bis \
-                                     {FULL_SECONDS}, danach `licht` oder `feld`, nicht `{v}`"
+                                     {FULL_SECONDS}, danach `licht`, `spiel` oder `feld` und `gpu`, nicht `{v}`"
                             )
                         })?,
                 });
             }
+            "--laeufe" => {
+                let v = value("--laeufe")?;
+                let n = v.parse().ok().filter(|n| (1..=MAX_RUNS).contains(n));
+                runs = Some(n.ok_or_else(|| {
+                    format!("--laeufe erwartet eine Zahl von 1 bis {MAX_RUNS}, nicht `{v}`")
+                })?);
+            }
+            "--gegen" => against = Some(PathBuf::from(value("--gegen")?)),
             "--messszene" => {
                 let v = value("--messszene")?;
-                let found = SCENES.iter().chain(&LIGHT_SCENES).chain(&FIELD_SCENES);
+                let found = SCENES.iter().chain(&LIGHT_SCENES);
+                let found = found.chain(&GAME_SCENES).chain(&FIELD_SCENES);
                 let found = found.into_iter().find(|s| s.key == v);
                 scene = Some(found.ok_or_else(|| format!("--messszene: `{v}` gibt es nicht"))?);
             }
@@ -501,22 +531,30 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         (Some(scene), Some(out), Some(_)) => Some((scene, out)),
         _ => return Err("--messszene und --messdatei gelten nur zusammen mit --messen".into()),
     };
+    if seconds.is_none() && (runs.is_some() || against.is_some()) {
+        return Err("--laeufe und --gegen gelten nur zusammen mit --messen".into());
+    }
     if let Some(seconds) = seconds {
         if let Some(other) = seen.iter().find(|o| !MEASURE_OPTIONS.contains(&o.as_str())) {
             return Err(format!(
                 "--messen legt Zeit, Tempo, Kamera und Licht selbst fest; {other} gilt dort nicht \
-                 (nur --size, --msaa, --no-shadows, --kaesten, --kapseln, --figuren und \
+                 (nur --laeufe, --gegen, --size, --msaa, --no-shadows, --kaesten, --kapseln, --figuren und \
                  --assets)"
             ));
         }
         let size = seen.iter().any(|o| o == "--size");
-        if let Some((scene, _)) = &scene {
+        if let Some((scene, file)) = &scene {
             out = scene.args(out);
+            out.saves = scene.saves(file);
+            out.menu = out.saves.is_some();
         }
         out.measure = Some(Measure {
             seconds,
-            daylight,
+            more,
             field,
+            gpu,
+            runs: runs.unwrap_or(1),
+            against,
             size: size.then_some((out.width, out.height)),
             scene,
         });
@@ -609,6 +647,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn p(args: &[&str]) -> Result<Args, String> {
         parse(args.iter().map(|s| s.to_string()))
@@ -1046,16 +1085,38 @@ mod tests {
             (&["--messen", "5", "licht", "--msaa", "1"], 5),
         ] {
             let m = measure(args);
-            assert_eq!((m.seconds, m.daylight), (seconds, true));
+            assert_eq!((m.seconds, m.more), (seconds, More::Daylight));
         }
-        assert!(!measure(&["--messen", "5"]).daylight);
+        assert_eq!(measure(&["--messen", "5"]).more, More::Nothing);
+        let m = measure(&["--messen", "5", "spiel", "gpu"]);
+        assert_eq!((m.seconds, m.more, m.gpu), (5, More::Game, true));
+        assert!(p(&["--messen", "licht", "spiel"]).is_err());
         // `feld` misst stattdessen die Messprobe zu Notiz 0101.
         for (args, seconds) in [
             (&["--messen", "feld"][..], 60),
             (&["--messen", "5", "feld", "--size", "1280x720"], 5),
         ] {
             let m = measure(args);
-            assert_eq!((m.seconds, m.daylight, m.field), (seconds, false, true));
+            assert_eq!((m.seconds, m.more, m.field), (seconds, More::Nothing, true));
+        }
+        // `gpu` steht ganz hinten und geht mit allem zusammen.
+        for (args, field) in [
+            (&["--messen", "gpu"][..], false),
+            (&["--messen", "5", "gpu", "--msaa", "1"], false),
+            (&["--messen", "feld", "gpu"], true),
+        ] {
+            let m = measure(args);
+            assert_eq!((m.gpu, m.field, m.runs), (true, field, 1));
+        }
+        assert!(!measure(&["--messen", "licht"]).gpu);
+        let m = measure(&["--messen", "--laeufe", "3", "--gegen", "alt.json"]);
+        assert_eq!((m.runs, m.against), (3, Some("alt.json".into())));
+        for bad in ["0", "10", "x"] {
+            let e = p(&["--messen", "--laeufe", bad]).unwrap_err();
+            assert!(e.starts_with("--laeufe erwartet"), "{e}");
+        }
+        for alone in [["--laeufe", "3"], ["--gegen", "a"]] {
+            assert!(p(&alone).unwrap_err().contains("nur zusammen mit --messen"));
         }
         // Auch ein Wert, der dem Standard gleicht, gilt nicht.
         for extra in [
@@ -1094,6 +1155,18 @@ mod tests {
         );
         let (scene, out) = a.measure.unwrap().scene.unwrap();
         assert_eq!((scene.key, out), ("treppenhaus", PathBuf::from("a")));
+        // Ein Spiel beginnt wie aus dem Menü, aber mit Ständen neben der Ergebnisdatei.
+        for scene in &GAME_SCENES {
+            let out = std::env::temp_dir().join("a.json");
+            let file = out.to_str().unwrap();
+            let a = p(&["--messen", "--messszene", scene.key, "--messdatei", file]).unwrap();
+            assert!(a.menu && a.player == PlayerChoice::Game);
+            assert_eq!(a.saves, Some(out.with_extension("staende")));
+            let start = start_of(&a, true);
+            assert_eq!(start.first_person, start.cam.is_none());
+            assert_eq!(start.scale, scene.scale);
+        }
+        assert!(SCENES.iter().all(|s| s.saves(Path::new("a")).is_none()));
         for bad in [&one[..4], &one[2..], &["--messen", "--messdatei", "a"]] {
             assert!(p(bad).unwrap_err().starts_with("--messszene"), "{bad:?}");
         }

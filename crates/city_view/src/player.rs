@@ -188,6 +188,11 @@ impl Player {
         };
     }
 
+    /// Bleibt im Beobachter, auch wenn ein neues Spiel gerade zu ihm wechseln wollte.
+    pub fn stay_outside(&mut self) {
+        self.enter = false;
+    }
+
     /// Soll das Spiel den Zeiger fangen? Gibt zurück, was vorher galt.
     pub fn capture_pointer(&mut self, on: bool) -> bool {
         std::mem::replace(&mut self.capture, on)
