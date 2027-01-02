@@ -80,7 +80,7 @@ Böden, Wände und Decken zur Auswahl.
 
 **10. Möbel und Türen: Zustand je Ecke statt je Material** (`city_view::wear`).
 
-- Möbel bleiben je Stockwerk und Material zusammengefasst (Notiz 0055). Jede Ecke trägt in
+- Möbel bleiben zusammengefasst, je Raum und Material (Notiz 0055). Jede Ecke trägt in
   `UV_1` die Nummer ihres Möbels oder ihrer Tür, und eine kleine Textur nennt je Nummer den
   Zustand. Die Nummer ist auch der Seed, zwei gleiche Herde altern also verschieden.
 - Der Zustand eines Möbels ist `ObjectState::condition` mal `district.furniture`. Ändert er sich,

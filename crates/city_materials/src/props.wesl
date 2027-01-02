@@ -10,6 +10,10 @@ import bevy_pbr::render::{
 };
 @if(BINDLESS)
 import bevy_render::bindless::{bindless_textures_2d, bindless_textures_2d_array};
+@if(BINDLESS && FIELD)
+import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_3d};
+@if(FIELD)
+import super::field::{Grid, field_at, field_column, field_light, field_side};
 import super::grid::{
     TEXELS, TILE, NONE, plane_of, uv_on, mip_of, hash_with, wrap, step_of, shaded, relit,
 };
@@ -39,6 +43,9 @@ struct Indices {
     spots: u32,
     palette: u32,
     states: u32,
+    field: u32,
+    field_sampler: u32,
+    field_grids: u32,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<storage> indices: array<Indices>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage> props: array<Prop>;
@@ -49,6 +56,12 @@ struct Indices {
 @group(constants::MATERIAL_BIND_GROUP) @binding(52) var spots: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(53) var palette: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(54) var states: texture_2d<f32>;
+@if(FIELD)
+@group(constants::MATERIAL_BIND_GROUP) @binding(55) var field: texture_3d<f32>;
+@if(FIELD)
+@group(constants::MATERIAL_BIND_GROUP) @binding(56) var field_sampler: sampler;
+@if(FIELD)
+@group(constants::MATERIAL_BIND_GROUP) @binding(57) var field_grids: texture_2d<f32>;
 }
 
 var<private> slot: u32;
@@ -102,6 +115,63 @@ fn state_of(owner: vec2<i32>) -> f32 {
     return textureLoad(states, owner, 0).r;
 }
 
+@if(FIELD) {
+fn field_width() -> u32 {
+    @if(BINDLESS)
+    return textureDimensions(bindless_textures_2d[indices[slot].field_grids]).x;
+    @else
+    return textureDimensions(field_grids).x;
+}
+
+fn field_size() -> vec3<u32> {
+    @if(BINDLESS)
+    return textureDimensions(bindless_textures_3d[indices[slot].field]);
+    @else
+    return textureDimensions(field);
+}
+
+fn field_grid(column: i32, row: i32) -> vec4<f32> {
+    @if(BINDLESS)
+    return textureLoad(bindless_textures_2d[indices[slot].field_grids], vec2(column, row), 0);
+    @else
+    return textureLoad(field_grids, vec2(column, row), 0);
+}
+
+fn field_texel(uvw: vec3<f32>) -> vec3<f32> {
+    @if(BINDLESS)
+    return textureSampleLevel(
+        bindless_textures_3d[indices[slot].field],
+        bindless_samplers_filtering[indices[slot].field_sampler],
+        uvw,
+        0.0,
+    ).rgb;
+    @else
+    return textureSampleLevel(field, field_sampler, uvw, 0.0).rgb;
+}
+
+// Wie in `layered.wesl`.
+fn field_of(u: f32, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let column = field_column(u, field_width());
+    let grid = Grid(
+        field_grid(column, 0),
+        field_grid(column, 1),
+        field_grid(column, 2),
+    );
+    let at = field_at(grid, p, n);
+    let size = vec3<f32>(field_size());
+    var sum = vec3(0.0);
+    for (var axis = 0; axis < 3; axis++) {
+        // Gerade Flächen brauchen nur eine Richtung.
+        let weight = n[axis] * n[axis];
+        if weight > 0.001 {
+            let uvw = (at + field_side(grid, axis, n[axis])) / size;
+            sum += weight * field_light(field_texel(uvw));
+        }
+    }
+    return sum;
+}
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     slot = mesh[in.instance_index].material_and_lightmap_bind_group_slot & 0xffffu;
@@ -124,6 +194,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Wie `aged` in Rust.
         decay = 1.0 - state_of(owner);
         decay *= decay;
+    }
+    @if(FIELD) {
+        let light = field_of(in.uv.x, in.world_position.xyz, normalize(pbr.world_normal));
+        pbr.material.emissive = vec4(pbr.material.emissive.rgb * light, pbr.material.emissive.a);
     }
 
     var level = 0.0;
