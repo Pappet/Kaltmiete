@@ -529,7 +529,8 @@ pub fn apply_view(
 /// `Labels.on` und eingeblendeten Möbeln (Punktobjekte nur mit den
 /// Slot-Markern), auf gezeigten Stockwerken, bis [`LABEL_RANGE`] und ohne
 /// gezeigte Box der Graubox zwischen Kamera und Anker; nähere zuerst. Am
-/// Bildrand rückt eine Beschriftung ganz ins Bild. Eine, die eine nähere oder die eines Bewohners überdeckt, entfällt.
+/// Bildrand rückt eine Beschriftung ganz ins Bild. Eine, die eine nähere oder
+/// die eines Bewohners überdeckt, entfällt.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn place_labels(
     labels: Res<Labels>,
@@ -586,10 +587,7 @@ pub fn place_labels(
             continue;
         };
         let size = computed.size() * computed.inverse_scale_factor();
-        // Ist das Bild schmaler als das Schild, zählt dessen Anfang.
-        let at = Vec2::new(p.x - size.x / 2.0, p.y - size.y);
-        let at = at.min(viewport - size).max(Vec2::ZERO);
-        let rect = Rect::from_corners(at, at + size);
+        let rect = hud::label_rect(p, size, viewport);
         if size.x > 0.0 && placed.iter().any(|r| !r.intersect(rect).is_empty()) {
             continue;
         }
