@@ -101,3 +101,5 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0101 | Licht aus Quellen: ein Lichtfeld statt einer Helligkeit je Raum | vorgeschlagen, vier Punkte festgelegt |
 | 0102 | Fenster mit Rahmen | vorgeschlagen, drei Punkte festgelegt, der Rest vorläufig |
 | 0103 | Szenarien „Vernachlässigtes Haus“ und „Gepflegtes Haus“ | vorgeschlagen, eine Frage an Peter |
+| 0104 | Vom Mieter zum Vermieter: ein durchgehender Lauf | vorgeschlagen, ein Punkt festgelegt, einer vorläufig |
+| 0105 | Konzept: eine Eckkneipe für das Viertel | vorgeschlagen, sechs Fragen an Peter |

@@ -510,6 +510,58 @@ fn arbeitslicht_beendet_das_nachleuchten() {
     }
 }
 
+/// Steht in der Textur, was herauskäme, wenn jeder Ort neu gerechnet würde?
+fn all_fresh(app: &mut App) -> bool {
+    let lights = scene_lights(app);
+    let world = app.world_mut();
+    let outside = sky(world.resource::<Sim>().0.now()).outside;
+    let map = world.resource::<LightMap>().clone();
+    world.resource_scope(|world, mut images: Mut<Assets<Image>>| {
+        let lamps = world.resource::<Lamps>();
+        let room = |place: PlaceId| {
+            let light = lights.iter().find(|l| l.place == place).unwrap();
+            (light.share, lamps.of(place))
+        };
+        let light = |place: Option<PlaceId>, facing| texel(outside, place.map(room), facing);
+        !map.paint(&mut images, light)
+    })
+}
+
+/// Gerechnet wird nur, was sich ändert. Zu sehen ist davon nichts: am Morgen mit
+/// überblendenden Lampen, im Zeitraffer, in der Pause, nach `T` und mit der neuen, noch
+/// schwarzen Textur nach dem Laden.
+#[test]
+fn kein_raum_bleibt_im_alten_licht() {
+    for scale in [TimeScale::X1, TimeScale::X120] {
+        // Kurz vor Sonnenaufgang stehen Bewohner auf, und draußen wird es hell.
+        let mut app = town(SimTime::at(1, 6, 55), scale);
+        let mut seen = BTreeSet::new();
+        for frame in 0..300 {
+            app.update();
+            assert!(all_fresh(&mut app), "{scale:?}, Bild {frame}");
+            let levels = brightness(&app).into_iter().map(f32::to_bits);
+            seen.insert(levels.collect::<Vec<_>>());
+        }
+        assert!(seen.len() > 1, "{scale:?}: das Licht stand still");
+
+        app.world_mut().resource_mut::<Clockwork>().paused = true;
+        crate::player::tests::frames(&mut app, 200);
+        assert!(all_fresh(&mut app), "{scale:?}: Pause");
+
+        switch(&mut app, LightMode::Fixed);
+        assert!(brightness(&app).iter().all(|&b| b == 0.0), "{scale:?}");
+        switch(&mut app, LightMode::Day);
+        assert!(all_fresh(&mut app), "{scale:?}: nach `T`");
+
+        let world = app.world_mut();
+        let rooms: Vec<_> = world.resource::<LightMap>().places().flatten().collect();
+        let map = LightMap::new(&mut world.resource_mut::<Assets<Image>>(), rooms);
+        world.insert_resource(map);
+        app.update();
+        assert!(all_fresh(&mut app), "{scale:?}: neue Textur");
+    }
+}
+
 /// Setzt den Modus und lässt einen Frame laufen.
 fn switch(app: &mut App, mode: LightMode) {
     app.insert_resource(mode);

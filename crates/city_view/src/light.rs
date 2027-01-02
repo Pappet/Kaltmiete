@@ -208,16 +208,17 @@ impl LightMap {
         Some(out)
     }
 
-    /// [`Self::paint_lamps`], alle Lampen aus.
+    /// [`Self::paint_lamps`] für alle Orte, alle Lampen aus.
     pub fn paint(
         &self,
         images: &mut Assets<Image>,
         light: impl Fn(Option<PlaceId>, Facing) -> LinearRgba,
     ) -> bool {
-        self.paint_lamps(images, light, |_| 0.0)
+        self.paint_lamps(images, |_| true, light, |_| 0.0)
     }
 
-    /// Schreibt alle Texel neu: `light` nennt das Licht je Raum (`None` =
+    /// Schreibt die Texel der Orte neu, die `stale` nennt, nach ihrer Nummer in
+    /// [`Self::places`]: `light` nennt das Licht je Raum (`None` =
     /// draußen) und Blickrichtung, linear von 0 bis 1. Runde Körper bekommen den
     /// Verlauf von [`Facing::Up`] nach [`Facing::Down`]. `lamp` nennt die Stärke der Lampen
     /// je Raum von 0 bis 1, dieselbe, die in `light` steckt. Ändert sich kein Byte,
@@ -228,40 +229,46 @@ impl LightMap {
     pub fn paint_lamps(
         &self,
         images: &mut Assets<Image>,
+        stale: impl Fn(usize) -> bool,
         light: impl Fn(Option<PlaceId>, Facing) -> LinearRgba,
         lamp: impl Fn(Option<PlaceId>) -> f32,
     ) -> bool {
-        let sides = Facing::ALL
-            .into_iter()
-            .flat_map(|facing| self.places().map(move |place| (place, facing)))
-            .map(|(place, facing)| light(place, facing));
-        let bodies = (0..BODY_ROWS).flat_map(|row| {
-            let down = row as f32 / (BODY_ROWS - 1) as f32;
-            self.places()
-                .map(|place| (light(place, Facing::Up), light(place, Facing::Down)))
-                .map(move |(top, bottom)| top.mix(&bottom, down))
-        });
-        let (light, lamp) = (&light, &lamp);
-        let shades = self.shades.iter().flat_map(|shade| {
-            Facing::ALL.into_iter().flat_map(move |facing| {
-                let texel = move |place| shade.texel(light(place, facing), lamp(place));
-                self.places().map(texel)
-            })
-        });
-        let data: Vec<u8> = sides
-            .chain(bodies)
-            .chain(shades)
-            .flat_map(|color| Srgba::from(color.with_alpha(1.0)).to_u8_array())
-            .collect();
         let Some(mut image) = images.get_mut(&self.image) else {
             return false;
         };
-        // Erst der schreibende Zugriff meldet die Textur als geändert.
-        if image.data.as_ref() == Some(&data) {
-            return false;
+        let width = self.columns.len() + 1;
+        let mut changed = false;
+        for (column, place) in self.places().enumerate().filter(|(i, _)| stale(*i)) {
+            let sides = Facing::ALL.map(|facing| light(place, facing));
+            let (top, bottom) = (sides[Facing::Up as usize], sides[Facing::Down as usize]);
+            let bodies = (0..BODY_ROWS).map(|row| {
+                let down = row as f32 / (BODY_ROWS - 1) as f32;
+                top.mix(&bottom, down)
+            });
+            let lamp = lamp(place);
+            let shades = self
+                .shades
+                .iter()
+                .flat_map(|shade| sides.map(|room| shade.texel(room, lamp)));
+            for (row, color) in sides.into_iter().chain(bodies).chain(shades).enumerate() {
+                let texel = Srgba::from(color.with_alpha(1.0)).to_u8_array();
+                let at = (row * width + column) * 4;
+                // Erst der schreibende Zugriff meldet die Textur als geändert.
+                let old = image.data.as_ref().and_then(|data| data.get(at..at + 4));
+                if old.is_some_and(|old| old != texel) {
+                    if let Some(data) = &mut image.data {
+                        data[at..at + 4].copy_from_slice(&texel);
+                    }
+                    changed = true;
+                }
+            }
         }
-        image.data = Some(data);
-        true
+        changed
+    }
+
+    /// Die Textur, für die ein gemerkter Stand gilt. Nach dem Laden ist es eine andere.
+    pub fn id(&self) -> AssetId<Image> {
+        self.image.id()
     }
 
     /// `material`, das sein Umgebungslicht aus der Textur nimmt. Das Mesh braucht

@@ -171,9 +171,9 @@ Alle drei Punkte hat Peter entschieden, gebaut sind sie so.
 ## Folgen
 
 - Neue Eingabe `StandAt` in Szenarien: Sie stellt den Spieler in einen Raum, ohne Weg dorthin. Ohne sie ließe
-  sich ein Kauf mitten im Lauf nicht als Szenario schreiben. Sobald der Autopilot kauft (5.7), können die drei
-  Zeilen in `balance_mvp_29_tage.ron` weg.
-- **5.7** kann `balance: Some("mvp")` in seinem Szenario setzen.
+  sich ein Kauf mitten im Lauf nicht als Szenario schreiben. Sobald der Autopilot kauft, können die drei
+  Zeilen in `balance_mvp_29_tage.ron` weg; auch 5.7 nutzt sie (Notiz 0104).
+- **5.7** setzt `balance: Some("mvp")` in seinem Szenario (Notiz 0104).
 - Ändert sich, was der Testspieler in der ersten Woche verdient oder ausgibt, schlägt `balance_mvp` an: Zwischen
   der Kasse an Tag 8 und den 320 € liegen rund 105 €.
 - **Nicht geprüft:** ein Durchgang von Hand in `city_view`. Der Testspieler geht nicht zum Büro, er wird

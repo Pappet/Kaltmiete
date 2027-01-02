@@ -1,0 +1,51 @@
+// Szenario „Vom Mieter zum Vermieter, 36 Tage“ (M5, Aufgabe 5.7, Notiz 0104): Der Spieler beginnt am
+// Montag ohne Stelle mit 250 €, arbeitet, zahlt an Tag 8 die erste Miete und kauft nach der Schicht
+// Haus C (Profil „MVP“). Gleich danach inseriert er die leere Wohnung C3 und sagt am Samstag zu. Der Mieter zieht an
+// Tag 15 ein und meldet den Herd, der dort schon vor dem Kauf kaputt war; der Handwerker kommt auf Rechnung des
+// Spielers. Danach gehen drei Montagsmieten ein.
+// Alles andere macht der Autopilot. Kaufen, inserieren und zusagen kann er nicht, das steht in `intents`.
+// Die Meilensteine prüft `crates/city_headless/tests/mieter_zum_vermieter.rs` auf den Seeds 1–8,
+// dort mit einer Zusage je Seed.
+//   cargo run --release -p city_headless -- --scenario scenarios/mieter_zum_vermieter_36_tage.ron --check-determinism --report csv
+Scenario(
+    name: "Vom Mieter zum Vermieter, 36 Tage",
+    district: "mini",
+    seed: 1,
+    days: 36,
+    balance: Some("mvp"),
+    start: Some("1 07:00"),
+    player: Some((
+        needs: {
+            "hunger": 38.0, "thirst": 10.0, "energy": 52.0, "hygiene": 59.0,
+            "bladder": 24.0, "comfort": 70.0, "social": 59.0, "fun": 52.0,
+        },
+        autopilot: true,
+    )),
+    objects: {
+        "c_flat_3_stove": (broken: Some(true)),
+    },
+    intents: [
+        StandAt(at: "8 14:00", place: "agency_office"),
+        Choose(at: "8 14:01", object: "agency_board", interaction: "estate.buy_house"),
+        Autopilot(at: "8 14:35", on: true),
+        AdvertiseFlat(at: "8 15:00", unit: "c_flat_3", on: true),
+        AnswerApplicant(at: "13 12:00", applicant: 6, accept: true),
+    ],
+    expectations: [
+        // Wie `balance_mvp_29_tage`, auch für den neuen Mieter ab seinem Einzug.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9, roles: { "baker": 0.2 }),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        RentOnTime,
+        RepairTime(max_hours: 72),
+        Band(metric: Evictions, max: Some(0)),
+        Band(metric: TenantMoveOuts, max: Some(0)),
+        Band(metric: BusinessDaysNegative, max: Some(7)),
+        PlayerSurvives(needs: ["hunger", "thirst", "energy", "bladder", "hygiene", "comfort"], below: 10.0, max_minutes: 60),
+        PlayerRentOnTime(min_payments: 5),
+    ],
+)
