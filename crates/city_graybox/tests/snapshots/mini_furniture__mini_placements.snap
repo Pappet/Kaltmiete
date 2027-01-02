@@ -218,8 +218,8 @@ pub_radiator               radiator           N     x  35.97 y  -7.83 rot   0
 pub_staff_faucet           faucet             N     x  37.42 y -11.66 rot   0
 pub_staff_table            staff_table        O     x  41.54 y -11.54 rot 270
 pub_staff_toilet           toilet             S     x  41.50 y  -8.38 rot 180
-pub_tap_1                  pub_tap            pose  x  37.88 y  -6.30 rot   0
-pub_tap_2                  pub_tap_side       pose  x  37.88 y  -6.30 rot   0
+pub_tap_1                  pub_tap            pose  x  37.78 y  -6.30 rot   0
+pub_tap_2                  pub_tap_side       pose  x  37.78 y  -6.30 rot   0
 pub_toilet                 toilet             O     x  36.62 y -11.60 rot 270
 shelter_bed_1              bed_metal          N     x  24.55 y  21.10 rot   0
 shelter_bed_2              bed_metal          O     x  32.90 y  20.55 rot 270

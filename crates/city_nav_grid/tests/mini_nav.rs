@@ -214,7 +214,7 @@ fn every_portal_reaches_every_portal_and_slot() {
     assert_eq!(by_kind["Door"] + by_kind.get("Passage").unwrap_or(&0), 128);
     assert_eq!(by_kind["Sidewalk"], 26);
     assert_eq!(by_kind["Stairs"], 21);
-    assert_eq!(pairs, 177);
+    assert_eq!(pairs, 185);
     assert!(slots > 0);
 }
 

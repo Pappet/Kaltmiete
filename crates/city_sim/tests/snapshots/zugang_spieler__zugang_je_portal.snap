@@ -125,4 +125,10 @@ Nr. von → nach                                   Di 06:30 Di 07:30 Di 10:30 Di
  66 shelter_bath → shelter_dorm                  frei     frei     frei     frei     frei     frei
  83 community_hall → community_washroom          frei     frei     frei     frei     frei     frei
  83 community_washroom → community_hall          frei     frei     frei     frei     frei     frei
-22 von 122 Richtungen je gesperrt
+ 84 pub_taproom → sidewalk_b                     frei     frei     frei     frei     frei     frei
+ 84 sidewalk_b → pub_taproom                     zu       zu       zu       zu       frei     zu
+ 85 pub_taproom → pub_storage                    zu       zu       zu       zu       zu       zu
+ 85 pub_storage → pub_taproom                    frei     frei     frei     frei     frei     frei
+ 86 pub_taproom → pub_wc                         frei     frei     frei     frei     frei     frei
+ 86 pub_wc → pub_taproom                         frei     frei     frei     frei     frei     frei
+24 von 128 Richtungen je gesperrt
