@@ -4,11 +4,12 @@
 //! Start, bevor Bevy läuft: Aufnahmen und Messungen müssen auf nichts warten. Fehlt
 //! eine Datei oder ist sie defekt, bleibt der Typ ein Kasten
 //! ([`crate::furniture`]). [`merge`] stellt die Modelle an ihre Pose und fasst sie je
-//! (Gebäude, Stockwerk, Oberfläche) zu einem Mesh zusammen. Das Raumlicht hängt an den
+//! (Gebäude, Stockwerk, Raum, Oberfläche) zu einem Mesh zusammen. Das Raumlicht hängt an den
 //! Ecken ([`LightMap::uv`]), deshalb kann kein Mesh zweimal gebraucht werden.
 //!
 //! Schatten werfen nicht die Modelle, sondern vergröberte Formen davon ([`Shadow`]), je
-//! (Gebäude, Stockwerk) ein Mesh, das nur die Sonne sieht.
+//! (Gebäude, Stockwerk, Raum) ein Mesh, das nur die Sonne sieht. Draußen steht für den Raum
+//! ein Feld von [`CELL_MM`]. So lässt [`crate::sight`] weg, was hinter Wänden liegt.
 //!
 //! Türblätter ([`LeafKind`]) nennt der Content nicht, ihre Pfade stehen in [`crate::doors`].
 //! Jedes bleibt ein eigenes Mesh, denn es schwingt ([`Model::leaf_meshes`]).
@@ -39,6 +40,7 @@ use crate::gig_crates;
 use crate::glb::{self, MAX_DEPTH};
 use crate::graybox::{SHADOW_LAYER, ViewCut};
 use crate::light::LightMap;
+use crate::sight::{InRoom, Node};
 use crate::wear::{DECOR_ROW, FURNITURE_ROW, owner};
 
 pub mod decor;
@@ -917,11 +919,36 @@ pub fn origin(p: &Placement) -> Vec3 {
         .into()
 }
 
-/// Alle Teile eines Stockwerks mit derselben Oberfläche.
+/// Kante der Felder, in die zerfällt, was draußen steht.
+const CELL_MM: i32 = 8_000;
+
+/// Woran ein Mesh liegt: Raum, draußen `None` und das Feld. Was hinter Wänden liegt, lässt
+/// [`crate::sight`] damit weg.
+type Spot = (Node, [i32; 2]);
+
+fn spot(node: Node, [x, _, z]: [i32; 3]) -> Spot {
+    let cell = [x, z].map(|mm| mm.div_euclid(CELL_MM));
+    (node, if node.is_some() { [0; 2] } else { cell })
+}
+
+fn furniture_spot(p: &Placement) -> Spot {
+    let node = p.building.is_some().then_some(p.place);
+    spot(node, [p.pose.x_mm, 0, p.pose.y_mm])
+}
+
+/// Hüllquader (kleinste und größte Ecke).
+fn hull(points: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
+    points.fold((Vec3::MAX, Vec3::MIN), |(min, max), p| {
+        (min.min(p), max.max(p))
+    })
+}
+
+/// Alle Teile eines Raums mit derselben Oberfläche.
 #[derive(Clone, Debug)]
 struct Batch {
     building: Option<String>,
     floor: i8,
+    node: Node,
     name: Arc<str>,
     surface: Surface,
     shape: Shape,
@@ -938,17 +965,19 @@ impl Batch {
     }
 }
 
-/// Alle Möbel mit Modell an ihrer Pose, zusammengefasst je (Gebäude, Stockwerk,
+/// Alle Möbel mit Modell an ihrer Pose, zusammengefasst je (Gebäude, Stockwerk, Raum,
 /// Material).
 fn merge(furn: &Furnishing, models: &ModelSet, light: &LightMap) -> Vec<Batch> {
     let mut out: BTreeMap<_, Batch> = BTreeMap::new();
     for (i, p) in furn.placements.iter().enumerate() {
         for part in models.of(p).iter().flat_map(|m| &m.parts) {
-            let key = (p.building.as_deref(), p.floor, part.surface.key());
+            let spot = furniture_spot(p);
+            let key = (p.building.as_deref(), p.floor, spot, part.surface.key());
             out.entry((key, part.name.clone()))
                 .or_insert_with(|| Batch {
                     building: p.building.clone(),
                     floor: p.floor,
+                    node: spot.0,
                     name: part.name.clone(),
                     surface: part.surface,
                     shape: Shape::default(),
@@ -959,17 +988,18 @@ fn merge(furn: &Furnishing, models: &ModelSet, light: &LightMap) -> Vec<Batch> {
     out.into_values().collect()
 }
 
-/// Schattenformen aller Möbel mit Modell, je (Gebäude, Stockwerk).
+/// Schattenformen aller Möbel mit Modell, je (Gebäude, Stockwerk, Raum).
 fn merge_shadows<'a>(
     furn: &'a Furnishing,
     models: &ModelSet,
-) -> BTreeMap<(Option<&'a str>, i8), Shadow> {
+) -> BTreeMap<(Option<&'a str>, i8, Spot), Shadow> {
     let mut out: BTreeMap<_, Shadow> = BTreeMap::new();
     for p in &furn.placements {
         let Some(model) = models.of(p) else {
             continue;
         };
-        let all = out.entry((p.building.as_deref(), p.floor)).or_default();
+        let key = (p.building.as_deref(), p.floor, furniture_spot(p));
+        let all = out.entry(key).or_default();
         let (base, origin) = (all.positions.len() as u32, origin(p));
         let points = model.shadow.positions.iter();
         all.positions
@@ -996,6 +1026,8 @@ pub fn spawn(
     let (count, mut triangles) = (batches.len(), 0);
     for batch in batches {
         triangles += batch.shape.indices.len() / 3;
+        let points = batch.shape.positions.iter().map(|&p| Vec3::from(p));
+        let room = InRoom::new(batch.node, hull(points), false);
         let material = paints.of(&batch.surface, materials, light);
         let mesh = meshes.add(batch.shape.mesh());
         let item = FurnitureItem {
@@ -1010,6 +1042,7 @@ pub fn spawn(
             MeshMaterial3d(material),
             Shared(batch.name.to_string()),
             NotShadowCaster,
+            room,
             view.visibility(cut, &item),
             item,
         ));
@@ -1018,8 +1051,9 @@ pub fn spawn(
     let mut shadow_triangles = 0;
     if !shadows.is_empty() {
         let material = materials.add(shadow_material());
-        for ((building, floor), shadow) in shadows {
+        for ((building, floor, (node, _)), shadow) in shadows {
             shadow_triangles += shadow.triangles.len();
+            let room = InRoom::new(node, hull(shadow.positions.iter().copied()), true);
             let item = FurnitureItem {
                 building: building.map(str::to_owned),
                 floor,
@@ -1030,6 +1064,7 @@ pub fn spawn(
                 Mesh3d(meshes.add(shadow.mesh())),
                 MeshMaterial3d(material.clone()),
                 RenderLayers::layer(SHADOW_LAYER),
+                room,
                 view.visibility(cut, &item),
                 item,
             ));

@@ -199,3 +199,33 @@ Treppenhaus 21 statt 15.
    ersten Fassung waren sie vor den Wänden kaum zu sehen.
 10. **Klinke an den Schiebetüren der Läden?** Vorläufig ja, ein eigenes Blatt mit
     Griffstange wäre ein neues Modell.
+
+## Nachtrag: Möbel hinter Wänden nicht zeichnen (Issue #363, 2027-01-02)
+
+**Entscheidung:** Möbel sind je Raum zusammengefasst statt je Stockwerk, draußen je Feld von 8 m, im Bild
+und für die Schatten. In First-Person fehlen sie, wenn man sie nicht sehen kann. Es gilt dieselbe Prüfung wie
+für die Kulisse (`city_view::sight`, Notiz 0075), eine zweite gibt es nicht. Peter hat am 2027-01-02
+zugestimmt.
+
+- **Zustand, Taste `M` und Schnitt** bleiben unberührt: Jede Ecke trägt weiter die Nummer ihres Möbels, und
+  weggelassen wird über die Ebene des Meshes, nicht über seine Sichtbarkeit.
+- **Zwei Tests** sichern die Prüfung für Möbel und Kulisse: Jedes Stück, das aus einem Raum oder von draußen
+  frei zu sehen ist, wird gezeichnet. Und jedes Stück, dessen Schatten die Sonne aus seinem Raum
+  hinauswirft, wirft ihn auch dann, wenn der Raum nicht zu sehen ist.
+
+Gezählt beim Einlaufen von `--messen`, mit Kapseln statt Figuren und ohne Schichtmaterial, je Zelle Meshes /
+Dreiecke. Schatten: beide Stufen der Schattenkarte zusammen.
+
+| Szene | Möbel im Bild, vorher | nachher | Möbel im Schatten, vorher | nachher |
+| --- | ---: | ---: | ---: | ---: |
+| Treppenhaus | 215 / 127 844 | 8 / 3 068 | 26 / 132 926 | 20 / 9 524 |
+| Bäckerei | 155 / 78 352 | 183 / 70 346 | 14 / 73 578 | 54 / 66 737 |
+| Übersicht | 547 / 241 484 | 885 / 241 484 | 26 / 132 926 | 127 / 132 298 |
+
+- **Treppenhaus, alles zusammen:** 69 438 statt 194 214 Dreiecke im Bild, 268 146 statt 391 548 im Schatten.
+- **Im Beobachter** bringt es fast nichts und kostet Meshes: In der Übersicht sind es 4 529 statt 4 191.
+  Zeichenaufrufe bleiben drei für Deckendes, für Durchsichtiges sind es dort 116 statt 107.
+- **Rechenzeit:** kein Unterschied über der Streuung, drei Läufe je Szene im Container (Median). In der
+  Übersicht braucht die Prüfung samt Bevys Sichtbarkeit 1,57 bis 1,63 ms statt 1,52 bis 1,57 ms, der
+  Hauptthread 17,2 bis 18,4 ms statt 17,2 bis 18,3 ms.
+- Die Bildrate auf einer Grafikkarte ist nicht gemessen.
