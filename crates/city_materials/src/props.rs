@@ -101,7 +101,7 @@ pub type PropMaterial = ExtendedMaterial<StandardMaterial, PropExt>;
 /// Teil vieler zusammengefasster Dinge mit dem Namen seines GLB-Materials. Das Material ist
 /// geteilt; welches Ding eine Ecke gehört, steht in `ATTRIBUTE_UV_1` als (Spalte, Zeile) der
 /// Zustände aus [`Materials::set_states`]. Das Raster hängt am Mesh, Quellen wirken nicht.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shared(pub String);
 
 pub fn build(app: &mut App) {

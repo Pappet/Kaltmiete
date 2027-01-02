@@ -32,6 +32,7 @@ use bevy::prelude::*;
 use city_content::{ObjectType, SlotBinding, SlotPose};
 use city_core::PlaceId;
 use city_graybox::{Furnishing, FurnitureBox, Placement, Side};
+use city_materials::Shared;
 
 use crate::camera::FlyCam;
 use crate::graybox::{Cuboid, Occluders, ViewCut, cuboids_mesh};
@@ -390,6 +391,7 @@ pub fn spawn(
             )),
             Mesh3d(meshes.add(in_rooms(boxes))),
             MeshMaterial3d(material),
+            Shared::default(),
             visibility(&item),
             item,
         ));
@@ -416,6 +418,7 @@ pub fn spawn(
             )),
             Mesh3d(meshes.add(in_rooms(boxes))),
             MeshMaterial3d(strip_material.clone()),
+            Shared::default(),
             visibility(&item),
             item,
         ));

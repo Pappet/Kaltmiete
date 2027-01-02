@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use city_core::{AgentId, PlaceId};
+use city_materials::Shared;
 use city_scene::AgentVisual;
 
 use crate::agents::{self, CAPSULE_HEIGHT, capsule_shown, room_of};
@@ -114,6 +115,7 @@ fn carry(
             Suitcase { agent },
             Mesh3d(mesh),
             MeshMaterial3d(paint),
+            Shared("leather".into()),
             place(v),
             visibility(v),
             NotShadowCaster,
