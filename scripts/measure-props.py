@@ -31,7 +31,8 @@ HEAD = """\
 // Erzeugt von `scripts/measure-props.py`, nicht von Hand ändern.
 //
 // `min` und `max` sind der Hüllquader des Modells in Metern (x Breite, y Höhe, z Tiefe,
-// Vorderseite +z). Dahinter steht die Zahl der Dreiecke: Was viele hat, sparsam verwenden.
+// Vorderseite +z). `triangles` ist die Zahl der Dreiecke: Was viele hat, sparsam verwenden. Ein
+// Test begrenzt die Summe je Haus (Notiz 0072).
 // `foot` haben Props, die über Kopfhöhe ausladen (Baum, Laterne): die Grundfläche darunter als
 // (x0, z0, x1, z1). Nur sie ist im Weg.
 PropsFile(
@@ -139,7 +140,7 @@ def main():
             text[1] += f"), foot: Some(({corners})"
         lines.append(
             f'        Prop(id: "{source.stem}", model: "{model.as_posix()}", '
-            f"min: ({text[0]}), max: ({text[1]})), // {triangles}\n"
+            f"min: ({text[0]}), max: ({text[1]}), triangles: {triangles}),\n"
         )
     text = HEAD + "".join(lines) + "    ],\n)\n"
     if "--check" in sys.argv[1:]:

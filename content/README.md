@@ -97,7 +97,8 @@ DecorFile(
 `within: Some(0.1)` lässt eine Gruppe weg, wenn sie weiter vom Möbel in `near` entfernt stünde.
 `only_homes: true` an der Vorlage nimmt Räume derselben Art außerhalb von Wohnungen aus (Notiz 0090).
 
-IDs, Maße und Dreiecke stehen in `decor/props.ron`. Bei Props mit `foot` (Baum, Laterne) ist nur
+IDs, Maße und Dreiecke stehen in `decor/props.ron`. Ein Test begrenzt die Dreiecke je Haus und
+draußen (Notiz 0072). Bei Props mit `foot` (Baum, Laterne) ist nur
 diese Fläche im Weg, nicht die Krone. Wo die Möbel stehen, zeigt der Snapshot
 `mini_placements`. Danach `--validate`, dann im Bild ansehen.
 Lampen gehen von selbst mit dem Licht ihres Raums an und aus (Notiz 0085).
