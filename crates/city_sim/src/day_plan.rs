@@ -46,6 +46,9 @@ pub const SICK_TAGS: [&str; 9] = [
     SLEEP_TAG, "rest", "bladder", "hygiene", "thirst", "cook", "leisure", "fun", "food.eat",
 ];
 
+/// Erlaubte Tags der Freizeit am Tag.
+const LEISURE_TAGS: [&str; 7] = ["leisure", "fun", "rest", "social", "shop", "eat", "drink"];
+
 /// Maximale zufällige Abweichung der Weckzeit an freien Tagen (±Minuten).
 pub const OFF_DAY_WAKE_JITTER_MINUTES: u16 = 15;
 /// Maximale zufällige Abweichung des Abendessens (±Minuten).
@@ -264,6 +267,21 @@ impl DayPlan {
                 block.allowed_tags = vec_strings(&SICK_TAGS);
             }
         }
+    }
+
+    /// Keine Schicht an diesem Tag: Jeder harte Arbeitsblock wird Freizeit (Tag des Auszugs,
+    /// Notiz 0080). Die Zeiten bleiben wie bei [`Self::call_in_sick`]. `false`, wenn es keinen gab.
+    pub(crate) fn take_day_off(&mut self) -> bool {
+        let mut found = false;
+        for block in &mut self.blocks {
+            if block.kind == BlockKind::Work && block.hardness == BlockHardness::Hard {
+                block.kind = BlockKind::Leisure;
+                block.hardness = BlockHardness::Open;
+                block.allowed_tags = vec_strings(&LEISURE_TAGS);
+                found = true;
+            }
+        }
+        found
     }
 
     /// Ersetzt die Blöcke ab der Blockgrenze `from_minute` durch die von
@@ -493,6 +511,12 @@ pub const fn next_day_plan_window_tick(now: SimTime) -> SimTime {
     }
 }
 
+/// Entstehen in diesem Tick Tagespläne?
+pub(crate) const fn is_planning(now: SimTime) -> bool {
+    let tod = now.tick_of_day();
+    tod >= DAY_PLAN_START_TICK_OF_DAY && tod < DAY_PLAN_START_TICK_OF_DAY + DAY_PLAN_SPREAD_TICKS
+}
+
 /// Erzeugt den Tagesplan eines Agenten für `day` rein deterministisch aus
 /// `world_seed`, `agent_id`, `day` und `role`.
 ///
@@ -504,7 +528,7 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
     let mut rng = agent_rng(world_seed ^ splitmix64(day.wrapping_add(1)), agent_id);
 
     let morning_tags = vec_strings(&["bladder", "hygiene", "eat", "drink", MORNING_TAG]);
-    let leisure_tags = vec_strings(&["leisure", "fun", "rest", "social", "shop", "eat", "drink"]);
+    let leisure_tags = vec_strings(&LEISURE_TAGS);
     let dinner_tags = vec_strings(&["eat", "cook", "dinner", "drink", "social"]);
     let evening_tags = vec_strings(&["leisure", "fun", "rest", "social", "hygiene"]);
     // Nachts aufs Klo, Wasser trinken oder etwas essen (Notiz 0016).
@@ -749,13 +773,10 @@ pub fn generate_day_plans_system(
     catalog: Res<RoleCatalog>,
     mut query: Query<(&Agent, Option<&Role>, Has<Autopilot>, &mut DayPlans)>,
 ) {
-    let tod = clock.now.tick_of_day();
-    if !(DAY_PLAN_START_TICK_OF_DAY..DAY_PLAN_START_TICK_OF_DAY + DAY_PLAN_SPREAD_TICKS)
-        .contains(&tod)
-    {
+    if !is_planning(clock.now) {
         return;
     }
-    let slot = tod - DAY_PLAN_START_TICK_OF_DAY;
+    let slot = clock.now.tick_of_day() - DAY_PLAN_START_TICK_OF_DAY;
     let tomorrow = clock.now.day() + 1;
     let world_seed = seed.0;
 

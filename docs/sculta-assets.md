@@ -70,9 +70,30 @@ Vor dem Modellieren eines Smart Objects die `Slot`-Definition in
 
 ## 3. Stil und gemeinsame Materialpalette
 
-*Kaltmiete* nutzt einen **stilisierten Berliner Altbau-/Kiez-Look**: klare
-Silhouetten, reale Proportionen, dezente Fasen (`bevel`) an Kanten für saubere
-Lichtreflexe und matte bis seidenmatte PBR-Materialien.
+*Kaltmiete* nutzt einen **stilisierten Berliner Altbau-/Kiez-Look der
+1990er-Jahre** (ca. 1994–1999: etwas moderner, aber noch unrenoviert und
+altbacken): klare Silhouetten, reale Proportionen, dezente Fasen (`bevel`) an
+Kanten für saubere Lichtreflexe und matte bis seidenmatte PBR-Materialien.
+
+### Epoche & Stil-Leitlinie (Berliner 90er)
+
+- **Passend (Nachwende-Mix & Alltag):** Ost-/West-Elemente dürfen nebeneinander
+  vorkommen (z. B. gelbe `FeH 78`-Telefonzelle neben `Tatra KT4D`-Straßenbahn),
+  matte historische Farbtöne statt knalliger Neuzeit-Optik (z. B. BVG-Sandgelb
+  statt spätem Neon-Gelb, BSR-Orange, Ochsenblutrot beim Hydranten).
+  Typische 90er-Technik und Stadtausstattung passen ins Bild: Röhrenfernseher
+  (`crt_tv`), Kofferradio, Festnetz-/Tastentelefon, Mikrowelle,
+  Satellitenschüssel, Gelbe/Blaue Tonne, Kreuzberger Fahrradbügel,
+  Teppichklopfstange, Aschenbecher, Zeitung, klobige Registrierkassen.
+- **Vermeiden (zu modern / stilfremd):** Keine 2000er+-Technik oder moderne
+  Trend-Ästhetik für neue Props – etwa Smartphones, Flachbildfernseher, Laptops,
+  moderne Touch-Terminals, LED-Leisten oder Coffee-to-go-Ketten-Optik.
+  Regional unpassende Klischees (z. B. US-typischer `barber_pole`) möglichst
+  vermeiden.
+- **Bestehende Ausnahmen:** Spielmechanisch verankerte Props wie der
+  Pfandautomat (`deposit_machine`, real erst ab 2003) bleiben erlaubt, sollten
+  optisch aber bewusst kastenförmig und altbacken (beige/grau, ohne modernes
+  Touch-Design) wirken.
 
 > **Wichtig zu Farben:** Sculta-Farben (`color=(r, g, b)`) sind **Display-sRGB
 > (`0..1`)** und werden beim GLB-Export automatisch linearisiert. Denselben

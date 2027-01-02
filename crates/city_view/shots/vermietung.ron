@@ -1,0 +1,15 @@
+// Szenario der Aufnahmeserie `vermietung.txt` (M5, Notiz 0098): Der Spieler steht am Dienstag mit
+// 1.500 € im Maklerbüro. Alles Weitere tut die Serie mit den Tasten des Spiels.
+//
+// Es liegt bei der Serie, nicht in `scenarios/`: Es prüft nichts, es liefert nur Bilder.
+Scenario(
+    name: "Vermietung, Aufnahmeserie",
+    district: "mini",
+    seed: 2,
+    days: 9,
+    start: Some("2 10:00"),
+    player: Some((
+        balance: Some(150_000),
+        place: Some("agency_office"),
+    )),
+)

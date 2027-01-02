@@ -1,6 +1,6 @@
 # 0087 – Die Tram im Bild
 
-- **Status:** vorgeschlagen, zwei Punkte festgelegt, neun vorläufig (siehe Fragen an Peter)
+- **Status:** vorgeschlagen, drei Punkte festgelegt, acht vorläufig (siehe Fragen an Peter)
 - **Datum:** 2027-01-01
 - **Phase:** 4 (M4, Issue #300)
 - **Bezug:** 0034 (Brücke), 0037 (Körper in LOD 0), 0041 (First-Person), 0068 (Türen), 0074 (Laden im
@@ -26,8 +26,9 @@ und Fahrgäste dazu. Strecke, Halt und Fahrplan stehen in `content/decor/mini/tr
 hält immer zur vollen fünften Minute, steht 90 Spielsekunden und ist weniger als fünf Minuten auf der
 Straße. Zwei zugleich gibt es nie. Ob an einer Stelle des Rasters eine fährt, sagt
 
-- der Fahrplan: im Berufsverkehr (07:00–08:45 und 16:00–17:15) alle fünf Minuten, sonst von 05:00 bis
-  Mitternacht alle 20;
+- der Fahrplan: im Berufsverkehr (07:00–08:45 und 16:00–17:15) alle zehn Minuten, sonst von 05:00 bis
+  Mitternacht alle 40, **festgelegt (Peter, 2027-01-01)**. Vorher war es doppelt so oft, bei 1× alle 20 und 80 Sekunden.
+  Das wirkte zu dicht;
 - jemand, der sonst nicht wegkäme: Dann fährt sie außer der Reihe.
 
 **3. Fahrgäste aus dem Zustand.** Solange jemand auf der Kante ist, kennt der Zustand Abfahrt und Ankunft, bei
@@ -123,7 +124,7 @@ demselben Weg (Notiz 0085). Licht auf die Fahrbahn werfen sie nicht.
 
 Gebaut ist jeweils die Empfehlung.
 
-1. **Alle fünf Minuten im Berufsverkehr, sonst alle 20, nachts keine?** Bei 1× sind das 20 und 80 Sekunden.
+1. Beantwortet, siehe Punkt 2.
 2. **Wer wegfährt, wartet im Bild bis zu 17 Sekunden (1×, an einem Dienstag gemessen),** obwohl er für die Simulation schon fährt?
 3. **Wer ankommt, steht danach bis zu 22 Sekunden (1×, ebenso) an der Haltestelle,** ehe er heimgeht? Kürzer ginge es nur mit
    mehr Fahrten oder einem Fahrplan in der Simulation.

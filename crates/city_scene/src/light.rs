@@ -155,7 +155,8 @@ pub struct Viewer {
 /// - **Schalter:** Die Stellung des Spielers gilt vor allem anderen (`hand`). Sonst macht
 ///   Licht, wer im Dunkeln wach in seinem Raum ist oder dorthin geht. Wer nur hindurchgeht,
 ///   macht keins.
-/// - **Zeitlicht** im Treppenhaus: brennt im Dunkeln bei jedem, der dort ist.
+/// - **Zeitlicht** im Treppenhaus: brennt auf allen dunklen Stockwerken, solange auf einem
+///   davon jemand ist (Peter, 2027-01-01). Der Keller zählt für sich.
 /// - **Laden:** ein öffentlicher Raum mit Öffnungszeiten. Ob er offen ist, sagt
 ///   `OpeningHours::is_open`, auch wenn die Simulation einmal früher für Kunden schließt.
 ///   Danach wie ein Zeitlicht. Vorläufig, Frage an Peter: diese Zeiten sowie Tafel und
@@ -199,8 +200,18 @@ pub fn room_lights(
         }
     }
     let places = registry.district_layout(&layout.district);
+    // Ein Zeitlicht schaltet alle Räume einer Art im Haus zugleich.
+    let circuit = |meta: &PlaceMeta| {
+        let timed = meta.lamp() == Some(LampControl::Timer);
+        let building = meta.building_id.clone().filter(|_| timed)?;
+        Some((building, meta.kind.clone()))
+    };
+    let meta_of = |place| places.and_then(|d| d.place_meta(place));
+    let timed: BTreeSet<(String, String)> = (inside.iter())
+        .filter_map(|&place| circuit(meta_of(place)?))
+        .collect();
     let light = |r: &RoomDaylight| {
-        let meta = places.and_then(|d| d.place_meta(r.place));
+        let meta = meta_of(r.place);
         let on = |occupied, open| room_light_on(occupied, open, outside, r.permille);
         let base = RoomLight::off(r.place, r.permille);
         let present = inside.contains(&r.place);
@@ -221,10 +232,13 @@ pub fn room_lights(
                     ..base
                 }
             }
-            Some(LampControl::Timer) | None => RoomLight {
-                on: on(present, false),
-                ..base
-            },
+            Some(LampControl::Timer) | None => {
+                let used = (meta.and_then(circuit)).is_some_and(|c| timed.contains(&c));
+                RoomLight {
+                    on: on(present || used, false),
+                    ..base
+                }
+            }
         }
     };
     daylight.iter().map(light).collect()

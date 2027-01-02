@@ -67,6 +67,9 @@ mod keys;
 mod lapse;
 mod lapse_hud;
 mod lapse_text;
+mod letting;
+mod letting_hud;
+mod letting_text;
 mod light;
 mod locks;
 mod loose;
@@ -92,6 +95,7 @@ mod saves;
 mod session;
 mod shots;
 mod shutter;
+mod sight;
 mod skin;
 mod switches;
 #[cfg(test)]
@@ -401,6 +405,7 @@ fn act_of(line: &ActLine, district: &str) -> Act {
         }
         ActSpec::Post(true) => (None, Deed::OpenPost),
         ActSpec::Post(false) => (None, Deed::ClosePost),
+        ActSpec::Letting(key) => (None, Deed::Letting(*key)),
         ActSpec::Rest => (None, Deed::OpenRest),
         ActSpec::Till(typed) => (None, Deed::Till(typed.clone())),
         ActSpec::Recap(open) => (None, Deed::Recap(*open)),
@@ -737,6 +742,7 @@ fn main() -> ExitCode {
             }),
             inspect::PathPlugin,
             locks::LocksPlugin,
+            sight::SightPlugin,
             tram::TramPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
@@ -843,6 +849,7 @@ fn setup(
         commands.spawn_batch(sources.into_iter().map(|s| (s, Transform::default())));
     }
     commands.insert_resource(furniture::Furniture(furnishing));
+    commands.insert_resource(sight::Sight::new(def, layout, &gb));
     let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
     let lamps = models.iter().flat_map(|m| m.lamps());
     let light = light::LightMap::with_lamps(&mut images, rooms.iter().map(|r| r.place), lamps);

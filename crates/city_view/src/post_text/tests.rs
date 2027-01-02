@@ -398,7 +398,7 @@ fn jede_art_im_klartext() {
                 count: 1,
             },
             "Bewerber: Wohnung C3",
-            "Ein Haushalt hat sich gemeldet.",
+            "Ein Haushalt hat sich gemeldet.\nMit M vergleichst du sie.",
             Tone::Bright,
         ),
         (
@@ -407,7 +407,7 @@ fn jede_art_im_klartext() {
                 count: 3,
             },
             "Bewerber: Wohnung C3",
-            "3 Haushalte haben sich gemeldet.",
+            "3 Haushalte haben sich gemeldet.\nMit M vergleichst du sie.",
             Tone::Bright,
         ),
         (

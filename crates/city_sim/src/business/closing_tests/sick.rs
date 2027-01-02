@@ -8,6 +8,12 @@ use city_content::{IntensityDef, ShiftDef, StatusEffectDef, StatusEnd, StatusTri
 /// Bäcker der zweiten Schicht.
 const LATE: AgentId = AgentId(5);
 
+/// Ruft den Neubau wie der Takt der Status-Effekte.
+fn called_in_sick(sim: &mut SimWorld, absent: &[(AgentId, u64)]) {
+    let next = sim.now() + 1;
+    staff_absent(sim.world_mut(), absent, next);
+}
+
 /// Testviertel mit der Rolle `late_baker` ab `start` bis 19:00 und einer
 /// Erkältung, die nur Tests setzen.
 fn late_registry(start: u16) -> Registry {
@@ -255,7 +261,7 @@ fn running_window_without_staff_closes_next_tick() {
         .insert(SickLeave { days: [0].into() });
     // Im Spiel ruft der Takt am Ende des Ticks; hier steht die Uhr schon vor dem
     // nächsten, deshalb schließt das Fenster einen Tick später.
-    staff_called_in_sick(sim.world_mut(), &[(BAKER, 0)]);
+    called_in_sick(&mut sim, &[(BAKER, 0)]);
     let now = sim.now();
     let after = windows(&sim);
     assert_eq!(after.len(), 2);
@@ -295,7 +301,7 @@ fn all_staff_sick_closes_the_day_once() {
                 let days = [day].into();
                 sim.world_mut().entity_mut(e).insert(SickLeave { days });
             }
-            staff_called_in_sick(sim.world_mut(), absent);
+            called_in_sick(&mut sim, absent);
         };
         if together {
             call_in(&absent);
@@ -311,7 +317,7 @@ fn all_staff_sick_closes_the_day_once() {
         let kiosk_after = &sim.world().resource::<Businesses>().by_account[&kiosk()];
         assert_eq!(*kiosk_after, kiosk_before);
         // Ein Spätruf für dieselben Tage zählt nicht noch einmal.
-        staff_called_in_sick(sim.world_mut(), &absent);
+        called_in_sick(&mut sim, &absent);
         assert_eq!(state(&sim).counters.closed_days, base + 1);
     }
 }

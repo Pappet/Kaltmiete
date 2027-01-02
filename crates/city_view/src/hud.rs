@@ -8,8 +8,8 @@
 //!   und Tempo, oben in der Mitte der Kompass (`compass`) und darunter ([`TopColumn`]),
 //!   warum es nicht weitergeht, und die Einblendung bei neuer Post, oben rechts die Werte
 //!   für die Fehlersuche (Taste `F7`), unten links die Tasten (`H`), unten rechts der
-//!   Bewohner im Blick (`inspect`). Mit Spieler liegen das offene Postfach (`post_hud`) und
-//!   der Kasten zum Warten und Schlafen (`lapse_hud`) am Platz der Werte.
+//!   Bewohner im Blick (`inspect`). Mit Spieler liegen das offene Postfach (`post_hud`), die
+//!   Vermietung (`letting_hud`) und der Kasten zum Warten und Schlafen (`lapse_hud`) am Platz der Werte.
 //! - Werte und Tastenliste sind anfangs zu. Aufnahmen ohne Spieler zeigen die Werte ohne
 //!   Bildrate und Festhänger; mit Spieler stehen die Zahlen zur Fehlersuche nur hinter
 //!   `F7`. Tasten zeigt keine Aufnahme. Den Wortlaut der Werte gibt
@@ -37,6 +37,7 @@ use crate::frames::FrameTimes;
 use crate::graybox::{Occluders, ViewCut};
 use crate::lapse::{Resting, settle};
 use crate::lapse_text;
+use crate::letting::Lettings;
 use crate::menu::{KEY_ROW, Menu};
 use crate::player::ViewMode;
 use crate::post::Post;
@@ -95,7 +96,7 @@ pub const ACT_KEYS: [(&str, &str); 4] = [
     ("E Q", "beginnen, Türen, Licht · wählen"),
     ("I V", "Tasche · ablegen, halten zeigt wo"),
     ("F", "abbrechen, Ware zurücklegen"),
-    ("P", "Postfach, Mangel melden"),
+    ("P M", "Postfach · Vermietung im Haus"),
 ];
 
 /// Text unten links: zu nur das Nötigste, offen die ganze Liste. Wer spielt, liest dort, womit er
@@ -734,7 +735,7 @@ fn update_values(
     time: Res<Time<Real>>,
     (scene, clock, panels): (Res<CurrentScene>, Res<Clockwork>, Res<Panels>),
     (sim, content): (Res<Sim>, Res<Content>),
-    doing: Option<Res<Doing>>,
+    (doing, lettings): (Option<Res<Doing>>, Option<Res<Lettings>>),
     (post, resting): (Option<Res<Post>>, Option<Res<Resting>>),
     mut fps: ResMut<RecentFps>,
     mut values: Query<(&mut Text, &mut Visibility), With<ValuesText>>,
@@ -749,8 +750,10 @@ fn update_values(
     };
     // Bilder mit Spieler zeigen, was er im Spiel sieht.
     let now = values_text(panels.values, clock.held && doing.is_none(), data);
-    // Dort liegen auch das Postfach und der Wecker.
-    let covered = post.is_some_and(|p| p.open) || resting.is_some_and(|r| r.panel.is_some());
+    // Dort liegen auch das Postfach, die Vermietung und der Wecker.
+    let covered = post.is_some_and(|p| p.open)
+        || lettings.is_some_and(|l| l.open)
+        || resting.is_some_and(|r| r.panel.is_some());
     let now = now.filter(|_| !covered);
     for (mut text, mut vis) in &mut values {
         let Some(now) = &now else {

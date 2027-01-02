@@ -47,7 +47,7 @@ Neu ist nur, was von Hand geschieht. Deshalb gilt:
 | Raum | Wer schaltet | In `mini` |
 | --- | --- | --- |
 | Wohnungen, Backstube, Personalraum, Lager, Gemeindesaal, Waschraum (Notiz 0067), Schlafsaal, Notbad | ein Schalter je Raum | 51 |
-| Treppenhäuser und Keller | Zeitlicht: brennt im Dunkeln, solange jemand da ist | 10 |
+| Treppenhäuser und Keller | Zeitlicht: brennt im Dunkeln, solange jemand da ist. Im Treppenhaus auf allen dunklen Stockwerken zugleich, der Keller zählt für sich (Peter, 2027-01-01) | 10 |
 | Agentur, Bäckerei, Kiosk, Tafel | nach Öffnungszeit, danach wie ein Zeitlicht | 4 |
 
 Welcher Raum wie geschaltet wird, sagt `PlaceMeta::lamp` in `city_content`, für

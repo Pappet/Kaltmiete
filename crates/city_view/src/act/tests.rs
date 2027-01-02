@@ -10,6 +10,7 @@ use crate::furniture::Furniture;
 use crate::gig_crates;
 use crate::intent_log::{LogEntry, OutgoingPose};
 use crate::lapse::LapsePlugin;
+use crate::letting::LettingPlugin;
 use crate::locks::tests::{follow, foot, game, now, put, turn};
 use crate::locks::{Locks, LocksPlugin};
 use crate::models::ModelSet;
@@ -82,6 +83,7 @@ pub(crate) fn playing_scenario(
                 LapsePlugin,
                 AutopilotPlugin,
                 TillPlugin,
+                LettingPlugin,
             ))
             // Von selbst käme er in jedem Test, der schläft.
             .add_plugins(RecapPlugin { auto: false });

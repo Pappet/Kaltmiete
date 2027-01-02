@@ -341,6 +341,15 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
   --shots crates/city_view/shots/jobs.txt --dichte 2 --out bilder/
 ```
 
+Haus gekauft, Wohnung inseriert, Bewerber verglichen und einem zugesagt, in sieben Bildern
+(`shots/vermietung.txt`, mit eigenem Szenario):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --scenario crates/city_view/shots/vermietung.ron \
+  --shots crates/city_view/shots/vermietung.txt --size 1280x720 --out bilder/
+```
+
 Warten, Schlafen mit Wecker und das Ende mit Grund in sechs Bildern (`shots/zeitraffer.txt`, neun
 Spieltage, mit eigenem Szenario; in Lavapipe rund sechs Minuten):
 
@@ -398,17 +407,18 @@ cargo run --release -p city_view -- --day 2 --at 07:30      # Bäckerei offen, K
 | Pfeiltasten | umsehen | umsehen, auch im Gehen und bei freier Maus; der Zeitraffer läuft weiter |
 | W A S D | waagerecht über das Viertel | gehen (1,875 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
-| Esc / Linksklick | Menü, nur im Spiel mit Menü / – | schließt erst Kasten, Postfach oder Tasche, dann öffnet es das Menü; ohne Menü gibt es die Maus frei / Maus wieder fangen. Ohne Fokus ist sie immer frei |
+| Esc / Linksklick | Menü, nur im Spiel mit Menü / – | schließt erst Kasten, Postfach, Vermietung (davor ihre Frage) oder Tasche, dann öffnet es das Menü; ohne Menü gibt es die Maus frei / Maus wieder fangen. Ohne Fokus ist sie immer frei |
 | E, Q, F | fliegen; `F` folgt dem Bewohner unter der Maus | nur im Spiel: gewählte Interaktion beginnen, Tür oder Lichtschalter bedienen, nächste Zeile wählen, abbrechen; `F` legt auch unbezahlte Ware zurück |
 | O | nur im Spiel: Autopilot an und aus | wie im Beobachter; aus schalten ihn auch ein neuer Druck auf W A S D und `F` (bricht ab); beides geht auf 1× |
 | R | Stockwerk, wie oben | nur im Spiel: Kasten „Warten“ auf und zu (siehe „Zeitraffer“) |
 | 1–5 | wie oben | ohne Spieler wie im Beobachter; im Spiel 1× bis 20×, `4` nur im Schlaf, `5` ohne Wirkung (siehe „Zeitraffer“) |
 | Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | P | – | nur im Spiel: Postfach auf und zu; offen wählen Pfeil hoch und runter, Eingabe meldet den gewählten Mangel, `B` zeigt den letzten Rückblick, `U` schaltet ihn beim Aufwachen aus und an |
+| M | Möbel | nur im Spiel: Vermietung im eigenen Haus auf und zu; offen wählen Pfeil hoch und runter, Eingabe inseriert oder sagt zu, `Entf` sagt ab, `J` bestätigt (Notiz 0098) |
 | Eingabe, Pfeile, K | – | nur an der eigenen Kasse, solange jemand bezahlt (siehe „Kassieren“) |
 | F8, F9, F10 | nur im Spiel mit Menü: speichern, Spielstände, Menü (siehe „Spielstände“) | wie im Beobachter |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
-| Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+| Mausrad, F1–F6, Bild↑/↓ (V, ohne Spieler auch R), C | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 **Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
 Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und
@@ -796,8 +806,10 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - **Langsamste Bilder:** Eine eigene Tabelle nennt je Szene die fünf längsten Bilder (Issue #255)
   mit Messsekunde, Uhrzeit im Spiel und dem, was in ihnen geschah:
   - **Hauptthread** und darin der **Takt** der Simulation.
-  - **Zeichnen:** Vorbereiten, auch das Warten auf die Grafikkarte, + Pipelines übersetzen und
-    abschicken. Steht rechts viel und daneben eine neue Pipeline, war es das Übersetzen.
+  - **Zeichnen:** Warten auf ein freies Bild + Vorbereiten + Pipelines übersetzen und
+    abschicken. Steht rechts viel und daneben eine neue Pipeline, war es das Übersetzen. Steht
+    links viel, hielten Fenstersystem oder Grafikkarte noch alle Bilder; welches von beiden,
+    sagt die Zahl nicht.
   - **neue Pipelines**, **Spawns** (neue Entities, soweit sie zwei Bilder später noch leben),
     neue oder geänderte **Meshes** und **Texturen**.
 
@@ -805,8 +817,19 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
   langes Bild also, wenn eine der beiden Zeiten fast so lang ist wie das Bild. Sind beide
   kurz, lag es außerhalb: Fenstersystem, Treiber, andere Programme.
   Die Messung setzt dafür je Bild nur ein paar Zeitstempel; Spawns zählt sie erst, wenn ein
-  Bild unter die fünf längsten kommt. Zeichenaufrufe fehlen, weil Zählen in jedem Bild Zeit
-  kostete.
+  Bild unter die fünf längsten kommt.
+- **Lange Bilder im Takt:** Eine weitere Tabelle sagt je Szene, ob lange Bilder (ab dem
+  1,5-Fachen der mittleren Bildzeit) in festem Abstand wiederkehren, wie viele es sind, wie lang
+  sie auf ein freies Bild warteten und wie hoch das 1-%-Tief ohne sie wäre. Das ist nur ein
+  Hinweis: Für das Gate zählt das 1-%-Tief mit allen Bildern.
+  - Die **Stelle in der Sekunde** sagt, woher ein Takt kommt, denn jede Szene ist ein eigenes
+    Programm. Liegt sie überall gleich zur Uhr des Rechners, kommt er von außerhalb (Leiste,
+    Fenstersystem, Überwachung, Treiber). Liegt sie überall gleich zum Programmstart, kommt er
+    von innen. Dafür braucht es drei Szenen und einen Abstand von ganzen Sekunden.
+  - Gesucht werden Abstände von 0,25 bis 10 s, mit mindestens sechs Schlägen im Messfenster.
+- **Gezeichnet:** Die letzte Tabelle zählt je Szene einmal beim Einlaufen Meshes und Dreiecke je
+  Gruppe (Graubox, Möbel, Kulisse, Türen, Figuren), auch die für die Schattenkarte, und die
+  Zeichenaufrufe. In First-Person fehlt Kulisse, die hinter Wänden liegt (Notiz 0075).
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
   10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
   und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er

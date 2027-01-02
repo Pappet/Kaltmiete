@@ -29,6 +29,7 @@ use city_core::PlaceId;
 use city_graybox::lit::{LitFace, drawn_faces, lit_faces};
 use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect, Space};
+use city_materials::SeenAt;
 use city_scene::floor_name;
 
 use crate::daylight::{LightMode, ShownLight};
@@ -106,7 +107,10 @@ pub struct GrayPart {
 /// einige Texel nach oben. Bei Mauerkronen und Füllern gleich unter dem Dach reicht
 /// das durch die 0,2 m des Dachs hindurch, und die Sonne scheint in Streifen darauf.
 /// 0,6 m genügten aus der Nähe, 0,8 m auch in der Übersicht.
+///
+/// Zu sehen ist das Dach nur in seiner eigenen Lage, und nur die zählt für Atlas und Tiefe.
 #[derive(Component, Clone, Copy, Debug)]
+#[require(SeenAt)]
 pub struct RoofShadow(Transform);
 
 impl RoofShadow {
@@ -696,6 +700,10 @@ pub fn apply_cut(
 
 #[cfg(test)]
 mod tests {
+    use bevy::mesh::VertexAttributeValues;
+    use city_content::materials::MaterialsDef;
+    use city_materials::{LayeredMaterialPlugin, Walls};
+
     use super::*;
 
     fn part(building: Option<&str>, floor: i8, look: Look) -> GrayPart {
@@ -774,6 +782,105 @@ mod tests {
         );
         world.flush();
         (world, gb, cut, materials)
+    }
+
+    /// Atlas und Tiefe entstehen beim ersten Bild. Was zu sehen ist, passt immer dazu, auch
+    /// wenn das Viertel zuerst am Tag ohne Decken gezeigt wird und das Dach nur Schatten wirft.
+    #[test]
+    fn atlas_und_tiefe_passen_zu_dem_was_man_sieht() {
+        let reg = crate::walk_tests::registry();
+        let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
+        let (def, layout) = (def.unwrap(), layout.unwrap());
+        let gb = city_graybox::build(def, layout);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let skins = MaterialsDef::load(root.join("assets/materials/materials.ron")).unwrap();
+        let states = [LightMode::Day, LightMode::Fixed].map(|l| [(l, false), (l, true)]);
+        for first in states.into_iter().flatten() {
+            let mut app = crate::walk_tests::physics_app();
+            app.init_asset::<StandardMaterial>()
+                .init_asset::<Image>()
+                .init_asset::<bevy::shader::Shader>()
+                .add_plugins(LayeredMaterialPlugin(skins.clone()))
+                .add_systems(Update, apply_cut);
+            app.finish();
+            app.cleanup();
+            let world = app.world_mut();
+            let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
+            let mut materials = Assets::default();
+            let cut = spawn(
+                &mut world.commands(),
+                &mut meshes,
+                &mut materials,
+                def,
+                layout,
+                &gb,
+                ViewCut {
+                    floor: None,
+                    covers: first.1,
+                    levels: Vec::new(),
+                },
+                None,
+                Some(&skins.district),
+            );
+            world.insert_resource(meshes);
+            world.insert_resource(materials);
+            world.insert_resource(cut);
+            world.flush();
+            // Erst der Anfang, dann `C` an und aus, bei Tag und im Arbeitslicht.
+            for (light, covers) in [first].into_iter().chain(states.into_iter().flatten()) {
+                let state = format!("zuerst {first:?}, dann {:?}", (light, covers));
+                app.insert_resource(ShownLight(light));
+                app.world_mut().resource_mut::<ViewCut>().covers = covers;
+                app.update();
+                let roofs = check_atlas_and_depth(&mut app, &state);
+                assert_eq!(roofs > 0, covers, "{state}");
+            }
+        }
+    }
+
+    /// Vergleicht jede sichtbare Baufläche mit ihrer Tiefe und ihren Stellen im Atlas. Zurück
+    /// kommt die Zahl der Dächer.
+    fn check_atlas_and_depth(app: &mut App, state: &str) -> usize {
+        let world = app.world_mut();
+        let mut parts = world.query::<(Entity, &GrayPart, &Mesh3d, &GlobalTransform)>();
+        let (cut, meshes) = (
+            world.resource::<ViewCut>(),
+            world.resource::<Assets<Mesh>>(),
+        );
+        let walls = world.resource::<Walls>();
+        let mut roofs = 0;
+        for (entity, part, mesh, place) in parts.iter(world) {
+            let (true, Some(depth)) = (cut.shows(part), walls.corners(entity)) else {
+                continue;
+            };
+            roofs += usize::from(part.look == Look::Roof);
+            let mesh = meshes.get(&mesh.0).unwrap();
+            let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+            let points = points.as_float3().unwrap();
+            let Some(VertexAttributeValues::Float32x2(texels)) =
+                mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+            else {
+                panic!("{part:?} steht nicht im Atlas");
+            };
+            let corners: Vec<usize> = mesh.indices().unwrap().iter().collect();
+            let seen = |&i: &usize| place.transform_point(points[i].into());
+            assert_eq!(corners.len(), depth.len());
+            for (i, depth) in corners.iter().zip(depth) {
+                let off = seen(i).distance(Vec3::from(*depth));
+                assert!(off < 1e-3, "{state}: Tiefe von {part:?} {off} m daneben");
+            }
+            // Jede Kante ist im Atlas so lang wie in der Welt, mit 64 Texeln je Meter.
+            for edge in corners.chunks(3).flat_map(|t| [[t[0], t[1]], [t[1], t[2]]]) {
+                let [a, b] = edge.map(|i| Vec2::from(texels[i]));
+                let want = 64.0 * seen(&edge[0]).distance(seen(&edge[1]));
+                let is = a.distance(b);
+                assert!(
+                    (is - want).abs() < 0.1,
+                    "{state}: Atlas von {part:?} zeigt {is} statt {want} Texel"
+                );
+            }
+        }
+        roofs
     }
 
     /// Scheiben: ein Mesh je Haus und Stockwerk mit Fenstern, durchscheinend und

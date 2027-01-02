@@ -979,6 +979,7 @@ fn bare_view<'a>(
         job: None,
         job_places: Vec::new(),
         access_without_job: None,
+        home_by: None,
     }
 }
 

@@ -60,6 +60,7 @@ fn goes(
         access: &agent_access(world, entity),
         block: Some(block),
         departure,
+        moving: false,
     };
     let choice = outing(world, who)?;
     let goals = choice.bindings.values().map(|b| match b {
