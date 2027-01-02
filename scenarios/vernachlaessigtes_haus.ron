@@ -1,0 +1,39 @@
+// Szenario „Vernachlässigtes Haus“ (M5, Notiz 0103): Haus C gehört seit Montag, 10:00, dem
+// Spieler, und in Wohnung C1 ist die Heizung kaputt. Er weiß es und tut nichts. Der Mieter mindert
+// die Miete, kündigt und zieht aus, und die Wohnung bleibt leer. Der Spieler bleibt ohne Autopilot,
+// denn der bestellte von selbst einen Handwerker. Sonst gleich: `gepflegtes_haus`.
+// Den Ablauf und jeden Betrag prüft ein Test auf den Seeds 1–5:
+//   cargo test --release -p city_headless --test hauspflege -- --nocapture
+//   cargo run --release -p city_headless -- --scenario scenarios/vernachlaessigtes_haus.ron --check-determinism --report csv
+Scenario(
+    name: "Vernachlässigtes Haus, 56 Tage",
+    district: "mini",
+    seed: 1,
+    days: 56,
+    start: Some("1 10:00"),
+    objects: {
+        "c_flat_1_radiator": (broken: Some(true)),
+    },
+    player: Some((
+        balance: Some(300_000),
+        place: Some("sidewalk_c"),
+        house: Some("house_c"),
+    )),
+    expectations: [
+        // Wie `mini_56_tage` (dort mit Begründungen).
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        DepositBacked,
+        ClosingTime(max_minutes_after_close: 15),
+        RentReduction(heating_percent: 40, other_percent: 20),
+        PlayerRentOnTime(min_payments: 7),
+        Band(metric: Evictions, max: Some(0)),
+        // Ohne `RepairTime`: Der Mangel bleibt mit Absicht offen.
+        RentOnTime,
+        Band(metric: TenantMoveOuts, min: Some(1), max: Some(1)),
+    ],
+)
