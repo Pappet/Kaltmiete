@@ -221,6 +221,10 @@ jobs:
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/balance_mvp_29_tage.ron --check-determinism --report csv
       - name: Balance-Profil „MVP“ (Notiz 0099, Kauf an Tag 8, Bewohner, schlechte Wochen danach, Seeds 1–8)
         run: cargo test --profile ci -p city_headless --test balance_mvp -- --nocapture
+      - name: Szenario „Vom Mieter zum Vermieter, 36 Tage“ (Notiz 0104, mit Determinismus-Prüfung)
+        run: cargo run --profile ci -p city_headless -- --scenario scenarios/mieter_zum_vermieter_36_tage.ron --check-determinism --report csv
+      - name: Vom Mieter zum Vermieter (Notiz 0104, Arbeit, Kauf, Einzug, Reparatur und vier Mieten, Seeds 1–8)
+        run: cargo test --profile ci -p city_headless --test mieter_zum_vermieter -- --nocapture
       - name: Szenario „Heizungsausfall, 9 Tage“ (Issue #57, mit Determinismus-Prüfung)
         run: cargo run --profile ci -p city_headless -- --scenario scenarios/heizungsausfall.ron --check-determinism --report csv
       - name: Gate „Heizungsausfall bis zur Reparatur, inklusive Erkältung“ (Issue #57, Seeds 1–3)
