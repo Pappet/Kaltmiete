@@ -33,12 +33,17 @@ struct Shift {
 
 /// Ein Dienst ab dem Einzug. Jeden Kunden schließt er nach `ticks` Ticks ab, reihum gut,
 /// mäßig, mit der Automatik und erst nach [`LATE`]: Ein Zeitlimit gibt es nicht
-/// (Notiz 0066). `alone`: Die andere Kasse ist kaputt, alle stehen bei ihm an.
+/// (Notiz 0066). `alone`: Die andere Kasse ist kaputt, alle stehen bei ihm an, und Getränke locken
+/// mehr als sonst.
 fn shift(hours: u64, ticks: u64, alone: bool) -> Shift {
     let path = root().join("scenarios/start/kasse_uebernehmen.ron");
     let scenario = ScenarioDef::load(path).unwrap();
     let mut registry = Registry::load_dir(root().join("content")).unwrap();
     scenario.apply(&mut registry).unwrap();
+    if alone {
+        let drink = registry.tasks.get_mut("kiosk.buy_drink").unwrap();
+        drink.advertises.insert("fun".into(), 25);
+    }
     let config = RunConfig::from_scenario(&scenario);
     let mut sim = build_world(&config, &registry).unwrap().0;
     sim.set_object_flag(object_id("mini", "kiosk_counter_2"), "broken", alone);
@@ -99,7 +104,7 @@ impl Shift {
 
 /// Abnahme: zehn Kunden hintereinander aus der Vorlage, ohne die Kasse zu verlassen. Er
 /// bedient sie selbst, auch wer trödelt; Geld und Ware bleiben erhalten. Damit der Andrang nicht
-/// am Zufall des Tages hängt, ist die andere Kasse kaputt.
+/// am Zufall des Tages hängt, ist die andere Kasse kaputt, und Getränke locken mehr als sonst.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
 fn zehn_kunden_hintereinander() {

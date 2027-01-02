@@ -230,6 +230,14 @@ fn play() -> Session {
     game.send(Intent::SetTimeScale(TimeScale::X20));
     assert_eq!(game.run(at(0, 22, 0), 10), Stop::Reached);
     game.send(Intent::SetAutopilot(false));
+
+    // Er duscht noch: Sonst hielte der Zeitraffer in der Nacht womöglich wegen der Hygiene an, je
+    // nachdem, was der Autopilot am Nachmittag getan hat.
+    game.send(Intent::SetTimeScale(TimeScale::X1));
+    game.walk("community_washroom", 40);
+    game.choose("community_shower", "shower.use");
+    game.send(Intent::SetTimeScale(TimeScale::X20));
+    assert_eq!(game.run(at(0, 22, 30), 10), Stop::Reached);
     game.stand("a_flat_2_room", 0);
 
     // Die Nacht bei 120×, mit dem Autosave um 04:00.

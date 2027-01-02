@@ -1069,27 +1069,37 @@ fn balance_decision_reaches_the_score() {
     assert_eq!(bonus(Box::leak(Box::new(strict))), 0.0);
 }
 
-/// Notiz 0107: Wer eine Wohnung hat, duscht lieber im eigenen Haus. Ohne Wohnung gibt es keinen
-/// Abzug, und er gilt nur für Handlungen mit dem Tag.
+/// Notiz 0107: Wer eine Wohnung mit Dusche hat, duscht lieber dort. Ohne Wohnung oder ohne eigene
+/// Dusche gibt es keinen Abzug, und er gilt nur für Handlungen mit dem Tag.
 #[test]
 fn own_bath_beats_the_public_one() {
-    let sim = SimWorld::new(1, &registry());
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
     let rates = NeedRates::default();
-    let places = sim.world().resource::<PlaceIndex>();
-    let known = home_known(&sim);
-    let (own, public) = (known.home.unwrap(), place(&sim, "community_washroom"));
-    let tags = [OWN_BATH_TAG.to_owned()];
-    let mut view = bare_view(&[], None, &rates);
-    view.known = Some(&known);
-    view.housed = Some(true);
-    assert_eq!(away_bath(&view, places, own, &tags), 0.0);
-    assert_eq!(
-        away_bath(&view, places, public, &tags),
-        -RULES.away_bath_points
+    let (world, places) = (sim.world(), sim.world().resource::<PlaceIndex>());
+    let public = place(&sim, "community_washroom");
+    let (shower, tv) = (
+        &reg.interactions["shower.use"],
+        &reg.interactions["tv.watch"],
     );
-    assert_eq!(away_bath(&view, places, public, &["shop".to_owned()]), 0.0);
-    view.housed = Some(false);
-    assert_eq!(away_bath(&view, places, public, &tags), 0.0);
+    let score = |home: &str, housed, at, interaction| {
+        let known = KnownPlaces {
+            home: Some(place(&sim, home)),
+            ..KnownPlaces::default()
+        };
+        let mut view = bare_view(&[], None, &rates);
+        (view.known, view.housed) = (Some(&known), Some(housed));
+        away_bath(&view, places, world, at, interaction)
+    };
+    let own = place(&sim, "a_flat_1_bath");
+    assert_eq!(score("a_flat_1_living", true, own, shower), 0.0);
+    let away = -RULES.away_bath_points;
+    assert_eq!(score("a_flat_1_living", true, public, shower), away);
+    assert_eq!(score("a_flat_1_living", true, public, tv), 0.0);
+    assert_eq!(score("a_flat_1_living", false, public, shower), 0.0);
+    // Die Startwohnung des Spielers hat keine Dusche.
+    assert_eq!(score("a_flat_2_room", true, public, shower), 0.0);
 }
 
 /// Issue #58: Anlass und Hauptbedürfnis folgen `min_occasion_urgency` und

@@ -106,8 +106,8 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
     AccessContext, AccessPurpose, BindingSource, DecisionBalance, DistrictLayout, Entry,
-    ExecutionMode, NeedDef, PlaceCategory, PlaceMeta, Registry, RoleDef, SHOP_LEAVE_TASK,
-    SlotBinding, StepDef, TaskCondition, WaitCondition, binding_name,
+    ExecutionMode, Interaction, NeedDef, PlaceCategory, PlaceMeta, Registry, RoleDef,
+    SHOP_LEAVE_TASK, SlotBinding, StepDef, TaskCondition, WaitCondition, binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::{CostSearch, Route};
@@ -2080,7 +2080,7 @@ fn score_agent(
                         ),
                         plan_penalty: 0.0,
                         plan_bonus: 0.0,
-                        preference: away_bath(view, places, place, &interaction.tags),
+                        preference: away_bath(view, places, world, place, interaction),
                         total: 0.0,
                         task_id: interaction.id.clone(),
                         bindings: BTreeMap::from([(
@@ -2111,16 +2111,35 @@ fn score_agent(
     (out, slot_free_at)
 }
 
-/// Abzug für das Bad außer Haus (`decision.away_bath_points`, Notiz 0107): Wer eine Wohnung hat,
-/// duscht lieber dort. Ohne Wohnung fällt er weg.
-fn away_bath(view: &AgentView, places: &PlaceIndex, place: PlaceId, tags: &[String]) -> f32 {
-    if view.housed != Some(true) || !tags.iter().any(|t| t == OWN_BATH_TAG) {
+/// Abzug für das Bad außer Haus (`decision.away_bath_points`, Notiz 0107): Wer in seiner Wohnung
+/// dasselbe tun kann, tut es lieber dort. Ohne Wohnung oder ohne eigene Dusche fällt er weg.
+fn away_bath(
+    view: &AgentView,
+    places: &PlaceIndex,
+    world: &World,
+    place: PlaceId,
+    interaction: &Interaction,
+) -> f32 {
+    if view.housed != Some(true) || !interaction.tags.iter().any(|t| t == OWN_BATH_TAG) {
         return 0.0;
     }
-    let house = |place| places.meta(place).and_then(|m| m.building_id.as_ref());
-    match view.known.and_then(|k| k.home) {
-        Some(home) if house(home) != house(place) => -view.decision.away_bath_points,
-        _ => 0.0,
+    let Some(home) = view.known.and_then(|k| k.home) else {
+        return 0.0;
+    };
+    let unit = places.unit_of(&home);
+    let offers = |&(_, object): &(ObjectId, Entity)| {
+        let object = world.get::<SmartObject>(object);
+        let catalog = world.resource::<ObjectCatalog>();
+        object
+            .and_then(|o| catalog.objects.get(&o.type_id))
+            .is_some_and(|t| t.interactions.contains(&interaction.id))
+    };
+    let here = world.resource::<ObjectsByPlace>();
+    let mut own = unit.iter().filter_map(|room| here.0.get(room)).flatten();
+    if !unit.contains(&place) && own.any(offers) {
+        -view.decision.away_bath_points
+    } else {
+        0.0
     }
 }
 
