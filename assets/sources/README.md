@@ -1,6 +1,6 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 231 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 236 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
@@ -142,7 +142,7 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Stadtbahn-Viadukt mit Durchfahrt](props/street/viaduct_portal.sculta)<br>`props/street/viaduct_portal.glb` | ![Stadtbahn-Viadukt](previews/viaduct_portal.png) | [Laden-Ausleger Bäckerei](props/street/shop_sign_bakery.sculta)<br>`props/street/shop_sign_bakery.glb` | ![Laden-Ausleger Bäckerei](previews/shop_sign_bakery.png) |
 | [Laden-Ausleger Kiosk](props/street/shop_sign_kiosk.sculta)<br>`props/street/shop_sign_kiosk.glb` | ![Laden-Ausleger Kiosk](previews/shop_sign_kiosk.png) | | |
 
-## Gebäude & Türen (10)
+## Gebäude, Türen & Fenster (15)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -151,6 +151,18 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Laden-Markise](props/building/awning.sculta)<br>`props/building/awning.glb` | ![Laden-Markise](previews/awning.png) | [Satellitenschüssel](props/building/satellite_dish.sculta)<br>`props/building/satellite_dish.glb` | ![Satellitenschüssel](previews/satellite_dish.png) |
 | [Hausnummernschild](props/building/house_number.sculta)<br>`props/building/house_number.glb` | ![Hausnummernschild](previews/house_number.png) | [Hausnummer 3](props/building/house_number_3.sculta)<br>`props/building/house_number_3.glb` | ![Hausnummer 3](previews/house_number_3.png) |
 | [Hausnummer 5](props/building/house_number_5.sculta)<br>`props/building/house_number_5.glb` | ![Hausnummer 5](previews/house_number_5.png) | [Hausnummer 7](props/building/house_number_7.sculta)<br>`props/building/house_number_7.glb` | ![Hausnummer 7](previews/house_number_7.png) |
+| [Altbaufenster mit Kämpfer](props/building/window_home_transom.sculta)<br>`props/building/window_home_transom.glb` | ![Altbaufenster mit Kämpfer](previews/window_home_transom.png) | [Altbaufenster mit Sprossen](props/building/window_home_bars.sculta)<br>`props/building/window_home_bars.glb` | ![Altbaufenster mit Sprossen](previews/window_home_bars.png) |
+| [Kunststofffenster](props/building/window_home_plastic.sculta)<br>`props/building/window_home_plastic.glb` | ![Kunststofffenster](previews/window_home_plastic.png) | [Treppenhausfenster](props/building/window_stairs.sculta)<br>`props/building/window_stairs.glb` | ![Treppenhausfenster](previews/window_stairs.png) |
+| [Schaufenster](props/building/window_shop.sculta)<br>`props/building/window_shop.glb` | ![Schaufenster](previews/window_shop.png) | | |
+
+Fenster im Spiel (Notiz 0102), links vorher, rechts nachher: Wohnung, Fassade, Bäckerei, dann
+Treppenhaus und Wohnung bei Nacht.
+
+![Fenster im Spiel](previews/fenster_im_spiel.png)
+
+Haus B am Tag, der Hof von Haus A um 21 Uhr und Wohnung A5 von draußen:
+
+![Fassaden](previews/fenster_fassaden.png)
 
 ## Kleidung & Kopfbedeckungen (3)
 

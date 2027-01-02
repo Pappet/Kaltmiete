@@ -6,12 +6,14 @@
 //! Hier steht nur, was der Spieler zusätzlich braucht: Er muss im Raum des Objekts
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
+use super::estate::bills;
 use super::estate::repair::{self, RepairError};
 use super::gig::{self, GigKind, GigWork};
 use super::{PlayerActivity, by_hand, estate, household_of_player, job, letting, lives_at};
 use super::{hands, lodging, place_of, shop, till};
 use crate::ai::{PlaceIndex, agent_access, agent_access_without_job, customer_admits};
 use crate::components::{Agent, PlayerControlled};
+use crate::craft::JobId;
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEventKind, TaskPhase, abort_task,
     begin_task, reschedule_interaction_end,
@@ -88,6 +90,15 @@ pub enum PlayerEventKind {
     },
     /// Die Entscheidung zählt nicht, mit Grund.
     RepairRejected(RepairError),
+    /// Er sieht in seinem Haus, dass `PlayerEvent::object` kaputt ist, und niemand hat es
+    /// gemeldet.
+    DefectFound,
+    /// Er hat `paid` auf eine Rechnung des Handwerkers gezahlt, `open` bleibt. 0 gezahlt: Es
+    /// war nichts offen oder nichts auf dem Konto.
+    BillPaid {
+        paid: Money,
+        open: Money,
+    },
     /// Er hat die Stelle; um `first` beginnt seine erste Schicht. Hier und bei den folgenden
     /// sind Objekt ([`super::NO_OBJECT`]) und Interaktion leer.
     Hired {
@@ -549,6 +560,7 @@ pub(crate) fn act(
             PlayerCommand::ReportDefect { object } => report(world, id, player, object),
             PlayerCommand::PayArrears { amount } => pay_arrears(world, amount, now),
             PlayerCommand::DecideRepair { object, by } => repair::decide(world, object, by),
+            PlayerCommand::PayBill { bill } => bills::pay(world, JobId(bill), now),
             PlayerCommand::UseItem { item, action } => {
                 hands::use_item(world, id, player, item, action);
             }

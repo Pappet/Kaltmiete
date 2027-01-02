@@ -146,7 +146,7 @@ pub enum EndCause {
 }
 
 impl EndCause {
-    const fn hash_tag(self) -> u64 {
+    pub(crate) const fn hash_tag(self) -> u64 {
         match self {
             EndCause::Eviction => 0,
             EndCause::Dissolved => 1,

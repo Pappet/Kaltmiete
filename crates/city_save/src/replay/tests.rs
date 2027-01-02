@@ -143,6 +143,7 @@ fn format_ist_festgeschrieben() {
                 by: RepairBy::Craftsman,
             },
         ),
+        (180_998, Intent::PayBill { bill: 4 }),
     ]
     .map(|(tick, intent)| (SimTime(tick), intent));
     let mut writer = ReplayWriter::new(Vec::new(), &header()).unwrap();
@@ -178,6 +179,7 @@ fn format_ist_festgeschrieben() {
 {{"tick":180995,"flat":{{"unit":"mini/c_flat_3","on":true}}}}
 {{"tick":180996,"applicant":{{"number":2,"accept":true}}}}
 {{"tick":180997,"repair":{{"object":17,"by":"craftsman"}}}}
+{{"tick":180998,"pay_bill":4}}
 {{"tick":181200,"hash":"bdefdfdb5bdf255d"}}
 "#
         )
@@ -593,6 +595,7 @@ every_intent! {
         Intent::PayArrears { amount: Money(1) },
         Intent::PayArrears { amount: Money(i64::MAX) },
     ],
+    Intent::PayBill { .. } => [Intent::PayBill { bill: 0 }, Intent::PayBill { bill: u32::MAX }],
     Intent::DecideRepair { .. } => [
         Intent::DecideRepair { object: ObjectId(1), by: RepairBy::Craftsman },
         Intent::DecideRepair { object: ObjectId(1), by: RepairBy::Myself },
