@@ -1,6 +1,6 @@
 # 0104 – Vom Mieter zum Vermieter: ein durchgehender Lauf
 
-- **Status:** vorgeschlagen, ein Punkt vorläufig (siehe Frage an Peter)
+- **Status:** vorgeschlagen, ein Punkt festgelegt, einer vorläufig (siehe Frage an Peter)
 - **Datum:** 2027-01-02
 - **Phase:** 5 (M5, Aufgabe 5.7)
 - **Ergänzt:** 0099 (Balance-Profil „MVP“)
@@ -57,11 +57,14 @@ gemindert. Vor dem Kauf hat er 332 € verdient.
 - **Ein Mangel im bewohnten C1 durch Verschleiß:** Der Tag hinge am Seed, und vor dem Kauf ließe der Verkäufer reparieren.
 - **Länger, etwa 56 Tage:** kommt mit 5.8.
 
+## Festgelegt (Peter, 2027-01-01)
+
+- **Der Autopilot kauft vorerst kein Haus** (Notiz 0093, Frage 9). Das gilt auch nach 5.7.
+
 ## Vorläufig, Frage an Peter
 
-1. **Lernt der Autopilot kaufen und vermieten?** Gebaut ist es hier nicht. Notiz 0093 hält zu Frage 9 „erst mit 5.7“ fest und führt
-   es in ihrer Aufteilung bei 5.7 auf; der Auftrag zu 5.7 schließt es vorerst aus. Empfehlung: bei drei Eingaben im Szenario lassen. Mit
-   einer Regel verschuldete der Zeitraffer den Spieler, ohne dass er es entschieden hat. Bleibt es dabei, ist 0093 nachzuziehen.
+1. **Inseriert der Autopilot, und sagt er Bewerbern zu?** Gebaut ist es nicht. Empfehlung: nein. Wer bei ihm wohnt, ist die
+   Entscheidung, um die es als Vermieter geht, und eine Zusage lässt sich nicht zurücknehmen.
 
 ## Folgen
 
