@@ -83,7 +83,7 @@ PropsFile(
         Prop(id: "curtains", model: "props/furniture/curtains.glb", min: (-0.800, 0.000, 0.000), max: (0.800, 2.200, 0.147)), // 732
         Prop(id: "dartboard_cabinet", model: "props/shop/dartboard_cabinet.glb", min: (-0.508, 0.000, -0.060), max: (0.508, 0.620, 0.101)), // 3778
         Prop(id: "delivery_van", model: "props/street/delivery_van.glb", min: (-1.048, 0.000, -2.400), max: (1.048, 2.188, 2.409)), // 2638
-        Prop(id: "deposit_machine", model: "props/shop/deposit_machine.glb", min: (-0.390, 0.000, -0.370), max: (0.399, 1.715, 0.425)), // 3340
+        Prop(id: "deposit_machine", model: "props/shop/deposit_machine.glb", min: (-0.390, 0.000, -0.370), max: (0.399, 1.715, 0.425)), // 3380
         Prop(id: "desk", model: "props/furniture/desk.glb", min: (-0.740, 0.000, -0.360), max: (0.740, 0.754, 0.360)), // 856
         Prop(id: "detergent_box", model: "props/clutter/detergent_box.glb", min: (-0.111, 0.000, -0.053), max: (0.111, 0.310, 0.053)), // 976
         Prop(id: "detergent_dispenser", model: "props/sanitary/detergent_dispenser.glb", min: (-0.240, 0.000, -0.140), max: (0.265, 0.825, 0.140)), // 2590
