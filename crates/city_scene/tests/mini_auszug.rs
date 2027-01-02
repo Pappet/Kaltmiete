@@ -10,7 +10,7 @@ use std::path::Path;
 
 const DISTRICT: &str = "mini";
 const EIGHT: SimTime = SimTime::at(1, 8, 0);
-/// Um acht ist einer der beiden im Bad.
+/// Zwei Bewohner. Beide sind um acht zu Hause und gehen gemeinsam los.
 const UNIT: &str = "a_flat_6";
 
 #[test]
@@ -40,6 +40,7 @@ fn ausgezogene_sind_mit_koffer_zu_sehen() {
     let old = before.agents.iter().find(|v| v.agent == id).unwrap();
 
     sim.step();
+    assert_eq!(sim.departures().iter().count(), 2);
     let (mut frames, mut last) = (0, None);
     let stop = layout.places().find(|p| p.key == "tram_stop").unwrap();
     while sim.departures().get(id).is_some() {
@@ -51,7 +52,9 @@ fn ausgezogene_sind_mit_koffer_zu_sehen() {
         assert_eq!((v.color, v.gender), (old.color, old.gender));
         let name = old.label.split(" · ").next().unwrap();
         assert_eq!(v.label, format!("{name} · zieht aus"));
-        assert_eq!(scene.agents.iter().filter(|v| v.luggage).count(), 1);
+        let with_luggage = scene.agents.iter().filter(|v| v.luggage);
+        let leaving = sim.departures().iter().map(|(id, _)| id);
+        assert!(with_luggage.map(|v| v.agent).eq(leaving));
         assert!(v.luggage && !v.asleep && v.action.is_none());
         assert!(matches!(v.state, VisualState::Travelling { .. }));
         assert_eq!(v.bound_for, Some(stop.place));

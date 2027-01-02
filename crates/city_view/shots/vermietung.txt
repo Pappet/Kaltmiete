@@ -1,0 +1,47 @@
+# Aufnahmeserie „Vermietung“ (M5, Notiz 0098): Der Spieler kauft Haus C, inseriert C3, vergleicht
+# die Bewerber und sagt einem zu.
+#
+# Mini-Viertel, Seed 2, Szenario daneben. Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
+#   city_view --headless --scenario crates/city_view/shots/vermietung.ron \
+#     --shots crates/city_view/shots/vermietung.txt --size 1280x720 --out DIR
+#
+# Worauf zu achten ist:
+# - rechts der Kasten, so breit wie das Postfach; Fadenkreuz und Angebot bleiben frei;
+# - jeder Bewerber hat zwei Zeilen, und die Spalten stehen untereinander;
+# - wer nicht zahlen kann, ist gelb und hat „!“;
+# - vor der Zusage steht eine Frage, danach, wer wann einzieht.
+#
+# Die Zeile vermietung drückt eine Taste im Kasten (siehe shots.rs).
+
+spieler
+licht tag
+
+wahl 2 10:10 23.3,0,-3.4,90,-5 agency_board estate.buy_house
+vermietung 2 11:00 auf
+2 11:01     fp:26,0,-3.4,90,-5     alle  vermietung_01_leer.png
+vermietung 2 11:02 eingabe
+2 11:03     fp:26,0,-3.4,90,-5     alle  vermietung_02_inseriert.png
+vermietung 2 11:04 zu
+vermietung 5 12:00 auf
+5 12:01     fp:26,0,-3.4,90,-5     alle  vermietung_03_bewerber.png
+vermietung 5 12:02:00 runter
+vermietung 5 12:02:02 runter
+vermietung 5 12:02:04 runter
+vermietung 5 12:02:06 runter
+vermietung 5 12:02:08 runter
+vermietung 5 12:02:10 runter
+vermietung 5 12:02:12 runter
+vermietung 5 12:02:14 runter
+5 12:03     fp:26,0,-3.4,90,-5     alle  vermietung_04_ohne_geld.png
+vermietung 5 12:04:00 hoch
+vermietung 5 12:04:02 hoch
+vermietung 5 12:04:04 hoch
+vermietung 5 12:04:06 hoch
+vermietung 5 12:04:08 hoch
+vermietung 5 12:04:10 hoch
+vermietung 5 12:05 eingabe
+5 12:06     fp:26,0,-3.4,90,-5     alle  vermietung_05_frage.png
+vermietung 5 12:07 ja
+5 12:08     fp:26,0,-3.4,90,-5     alle  vermietung_06_zugesagt.png
+vermietung 5 12:09 hoch
+5 12:10     fp:26,0,-3.4,90,-5     alle  vermietung_07_wohnung.png

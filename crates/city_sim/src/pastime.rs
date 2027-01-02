@@ -59,6 +59,8 @@ pub(crate) struct Idler<'a> {
     pub block: Option<BlockKind>,
     /// Kommender Aufbruch zur Schicht, von hier aus.
     pub departure: Option<SimTime>,
+    /// Er zieht heute aus und bleibt zu Hause (Notiz 0080).
+    pub moving: bool,
 }
 
 /// Abschnitt zur Zeit `now` und sein Ende. Der Beginn ist je Bewohner versetzt, damit nicht
@@ -135,8 +137,8 @@ fn enabled(rules: &PastimeBalance) -> bool {
 }
 
 /// Was `who` jetzt täte; `None`, wenn er bleibt, wo er ist: ohne Plan, in der Schicht oder
-/// ohne Regeln. Außerhalb der Freizeit, also nachts, morgens und zum Abendessen, und mit einem
-/// Status-Effekt (Erkältung, Erschöpfung) bleibt nur zu Hause.
+/// ohne Regeln. Außerhalb der Freizeit, also nachts, morgens und zum Abendessen, mit einem
+/// Status-Effekt (Erkältung, Erschöpfung) und am Tag des Auszugs bleibt nur zu Hause.
 fn current(world: &World, who: Idler) -> Option<(Pastime, SimTime)> {
     let rules = &world.resource::<PastimeRules>().0;
     if !enabled(rules) {
@@ -147,6 +149,7 @@ fn current(world: &World, who: Idler) -> Option<(Pastime, SimTime)> {
     let (slot, end) = slot_at(rules, seed, who.id, now);
     let pastime = match who.block? {
         BlockKind::Work => return None,
+        _ if who.moving => Pastime::Home,
         BlockKind::Leisure => {
             let ill = world
                 .get::<StatusEffects>(who.entity)

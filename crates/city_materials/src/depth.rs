@@ -27,7 +27,7 @@ use bevy::{
 
 /// Dreiecke aller Bauflächen in der Welt, und welche davon gerade zu sehen sind.
 #[derive(Resource, Default)]
-pub(crate) struct Walls {
+pub struct Walls {
     corners: Vec<[f32; 3]>,
     parts: Vec<(Entity, Range<u32>)>,
     shown: Vec<Range<u32>>,
@@ -35,7 +35,7 @@ pub(crate) struct Walls {
 
 impl Walls {
     /// Nimmt ein Mesh auf, das sich nicht mehr bewegt.
-    pub fn add(&mut self, entity: Entity, mesh: &Mesh, place: &GlobalTransform) {
+    pub(crate) fn add(&mut self, entity: Entity, mesh: &Mesh, place: &GlobalTransform) {
         let positions = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok();
         let positions = positions.and_then(|p| p.as_float3());
         let (Some(positions), Ok(indices)) = (positions, mesh.try_indices()) else {
@@ -45,6 +45,12 @@ impl Walls {
         let at = |i: usize| place.transform_point(positions[i].into()).to_array();
         self.corners.extend(indices.iter().map(at));
         self.parts.push((entity, start..self.corners.len() as u32));
+    }
+
+    /// Ecken der Dreiecke einer Baufläche in der Welt, in der Reihenfolge ihres Meshs.
+    pub fn corners(&self, entity: Entity) -> Option<&[[f32; 3]]> {
+        let (_, part) = self.parts.iter().find(|(e, _)| *e == entity)?;
+        self.corners.get(part.start as usize..part.end as usize)
     }
 
     fn show(&mut self, visible: impl Fn(Entity) -> bool) {
