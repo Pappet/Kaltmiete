@@ -16,10 +16,25 @@ pub mod walk;
 use bevy::prelude::*;
 
 /// Bindet die Physik ein. Das Frontend kennt nur dieses Plugin.
+///
+/// Avian gibt vor einem Schritt **nicht** noch einmal alle Transforms der App weiter,
+/// auch nicht die von Möbeln und Knochen (Issue #360). Das tut Bevy am Ende des Bildes.
+/// Ein neuer Körper braucht es nicht: Avian rechnet seine Lage beim Einfügen aus
+/// `Transform` und den Eltern aus.
+///
+/// Im Spiel bewegt sich kein Körper. Wer einen über `Transform` verschiebt, sieht ihn in
+/// der Physik erst nach Bevys Weitergabe. Vor seinem ersten Schritt ginge die Verschiebung
+/// verloren: Avian schreibt dann die Lage vom Einfügen zurück.
 pub struct CityPhysicsPlugin;
 
 impl Plugin for CityPhysicsPlugin {
     fn build(&self, app: &mut App) {
+        // `transform_to_position` muss an bleiben: Ohne es legt Avian neue Körper in den
+        // Ursprung, und verschlossene Türen sperrten nicht.
+        app.insert_resource(avian3d::physics_transform::PhysicsTransformConfig {
+            propagate_before_physics: false,
+            ..default()
+        });
         app.add_plugins(avian3d::prelude::PhysicsPlugins::default());
     }
 }
@@ -471,5 +486,90 @@ mod tests {
                 check(&mut app, on);
             }
         }
+    }
+
+    /// App mit Physik, in der jedes Bild nach dem ersten genau einen festen Schritt rechnet.
+    fn stepping_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            bevy::asset::AssetPlugin::default(),
+            bevy::mesh::MeshPlugin,
+            CityPhysicsPlugin,
+        ));
+        let step = app.world().resource::<Time<Fixed>>().timestep();
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step));
+        app.finish();
+        app.cleanup();
+        app
+    }
+
+    /// Was ein Strahl trifft, der 1 m über `at` beginnt und 2 m weit nach unten reicht.
+    fn from_above(app: &mut App, at: Vec3) -> Option<RayHit> {
+        let mut state =
+            bevy::ecs::system::SystemState::<prelude::SpatialQuery>::new(app.world_mut());
+        let query = state.get(app.world()).unwrap();
+        first_hit(&query, at + Vec3::Y, Dir3::NEG_Y, 2.0)
+    }
+
+    /// Ein schaltbarer Quader sperrt an seiner Stelle und nicht im Ursprung: gleich nach
+    /// dem Erzeugen wie nach festen Schritten, allein wie unter einem gedrehten Elternteil,
+    /// das im selben Zug entsteht (Issue #360).
+    #[test]
+    fn switchable_cuboid_blocks_at_its_place() {
+        let (min, max) = (Vec3::new(5.0, 2.0, -8.0), Vec3::new(5.8, 2.5, -7.6));
+        let top = Vec3::new(5.4, 2.5, -7.8);
+        let parent = Transform::from_xyz(10.0, 1.0, 4.0)
+            .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+        for (under, steps) in [(false, 0), (false, 3), (true, 0), (true, 3)] {
+            let mut app = stepping_app();
+            let world = app.world_mut();
+            let (body, want) = if under {
+                let root = world.spawn(parent).id();
+                let child = (ChildOf(root), switchable_cuboid(min, max));
+                (world.spawn(child).id(), parent.transform_point(top))
+            } else {
+                (world.spawn(switchable_cuboid(min, max)).id(), top)
+            };
+            for _ in 0..steps {
+                app.update();
+            }
+            for on in [true, false, true] {
+                set_blocking(&mut app.world_mut().commands().entity(body), on);
+                app.world_mut().flush();
+                let case = format!("Elternteil {under}, {steps} Schritte, an {on}");
+                let hit = from_above(&mut app, want);
+                assert_eq!(hit.map(|h| h.body), on.then_some(body), "{case}");
+                if let Some(hit) = hit {
+                    assert!(hit.point.distance(want) <= MM, "{case}: {}", hit.point);
+                }
+                assert_eq!(from_above(&mut app, Vec3::ZERO), None, "{case}: Ursprung");
+            }
+        }
+    }
+
+    /// Ein über `Transform` verschobener Körper kommt in der Physik an, sobald Bevy die
+    /// Transforms weitergegeben hat und der nächste Schritt gerechnet ist. Seinen ersten
+    /// Schritt muss er hinter sich haben, siehe [`CityPhysicsPlugin`].
+    #[test]
+    fn moved_body_follows_its_transform() {
+        let mut app = stepping_app();
+        let (old, new) = (Vec3::new(3.0, 0.0, 3.0), Vec3::new(9.0, 0.0, -2.0));
+        let (collider, at) = static_cuboid(old - Vec3::splat(0.2), old + Vec3::splat(0.2));
+        let body = (prelude::RigidBody::Static, collider, at);
+        let body = app.world_mut().spawn(body).id();
+        // Das erste Bild rechnet keinen Schritt, seine Zeit steht noch auf null.
+        for _ in 0..2 {
+            app.update();
+        }
+        assert_eq!(from_above(&mut app, old).map(|h| h.body), Some(body));
+        let mut at = app.world_mut().get_mut::<Transform>(body).unwrap();
+        at.translation = new;
+        for _ in 0..2 {
+            app.update();
+        }
+        assert_eq!(from_above(&mut app, new).map(|h| h.body), Some(body));
+        assert_eq!(from_above(&mut app, old), None);
     }
 }
