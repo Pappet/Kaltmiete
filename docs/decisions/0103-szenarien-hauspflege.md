@@ -1,6 +1,6 @@
 # 0103 – Vernachlässigtes und gepflegtes Haus
 
-- **Status:** vorgeschlagen, eine Frage an Peter
+- **Status:** vorgeschlagen, die Frage an Peter ist entschieden
 - **Datum:** 2027-01-02
 - **Phase:** 5 (M5, Aufgabe 5.8)
 - **Bezug:** 0047 (Zufriedenheit), 0097 (Reparatur), 0099 (Anrechnung auf die Sozialleistung), 0100 (Mieter im Haus des Spielers)
@@ -80,10 +80,10 @@ Tage: Gemeldet ist der Mangel schon, also fehlen an Tag 29 gleich 57,60 € (Not
   der einzige Unterschied. Im Autopilot prüft das der Test `mieter`.
 - **Ein eigenes Szenario für die überfällige Rechnung:** Ein Test reicht, es ist ein Randfall von 15 Tagen.
 
-## Frage an Peter
+## Frage an Peter, entschieden
 
 1. **Soll Vernachlässigung auch ohne Stelle mehr kosten?** Die Anrechnung aus Notiz 0099 ersetzt fast den ganzen Ausfall.
-   Empfehlung: für das MVP so lassen. Sie schützt auch den, dem ein Mieter unverschuldet ausfällt, und mit Stelle kostet
+   *Festgelegt (Peter, 2027-01-02):* so lassen. Sie schützt auch den, dem ein Mieter unverschuldet ausfällt, und mit Stelle kostet
    Vernachlässigung viermal so viel.
 
 ## Folgen
