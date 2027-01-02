@@ -1,6 +1,6 @@
 # 0107 – Kneipe und Kater
 
-- **Status:** vorgeschlagen, sechs Punkte festgelegt (Notiz 0105), zwölf vorläufig
+- **Status:** vorgeschlagen, sechs Punkte festgelegt (Notiz 0105), dreizehn vorläufig
 - **Datum:** 2027-01-02
 - **Phase:** nach dem MVP (Aufgaben K1 und K6 aus Notiz 0105)
 - **Ergänzt:** 0026 (Betriebe), 0045 (Status-Effekte), 0094 (Vertretung), 0105 (Konzept)
@@ -91,6 +91,33 @@ Seeds 1 bis 72, je 56 Tage (`mini_56_tage`), wenn nichts anderes dasteht.
 - **Haushalte** haben nach 56 Tagen im Mittel (Median) 6.456 statt 6.675 €, die Kneipe 8.876 €.
 - **Geldband** beider Jahresläufe: neu gemessen, Zahlen und Ursachen in Notiz 0048.
 
+### Eine Prüfung wird weicher
+
+Der Test `mit_nebenjobs_haelt_er_das_haus` verlangte bisher, dass in keiner Lage je eine Rate offen bleibt. Das galt schon vorher
+nur auf seinen Seeds 1 bis 3. Gemessen ohne und mit Kneipe, je 24 Seeds, 57 Tage, normale Balance und verschlissene Einrichtung:
+
+| | ohne Kneipe | mit Kneipe |
+| --- | ---: | ---: |
+| Haus verloren | 0 | 0 |
+| Rate offen auf | 3 Seeds (9, 19, 22) | 3 Seeds (1, 9, 22) |
+| höchstens offen | 11,22 € | 5,16 € |
+| am längsten offen | 7 Tage (Seed 9) | 7 Tage (Seed 9) |
+
+- **Ursache:** Der Autopilot zahlt kurz vor der allerersten Rate bis zu drei Reparaturen zu 67 bis 91 €. Die Kneipe ändert nur, auf
+  welchem Seed es gerade nicht reicht.
+- **Neu:** Nur in dieser einen Lage darf eine Rate offen sein, und sie muss spätestens am nächsten Zahltag beglichen sein. In den
+  fünf anderen Lagen bleibt es bei „nie offen“, und das Haus bleibt überall seins. Dafür prüft der Test jetzt die Seeds
+  1 bis 9, den schlimmsten Fall eingeschlossen.
+- **Verworfen: eine Reserve des Autopilots,** bevor er den Handwerker bestellt. Als Probe gemessen, 24 Seeds, dieselbe Lage:
+
+| Reserve | Rate offen auf | ein Mangel wartet über 72 h auf | längste Wartezeit |
+| ---: | ---: | ---: | ---: |
+| keine | 3 Seeds | 1 Seed | 77 h |
+| 50 € | 3 Seeds | 2 Seeds | 75 h |
+| 100 € | 2 Seeds | 9 Seeds | 221 h |
+
+Sie löst es nicht und lässt Mieter warten, wie schon in Notiz 0097.
+
 ## Alternativen
 
 - **Gläser je Abend zählen:** bräuchte eine Grenze für „Abend“ und einen neuen Zustand. Der Abbau ergibt beides von selbst.
@@ -116,6 +143,8 @@ Seeds 1 bis 72, je 56 Tage (`mini_56_tage`), wenn nichts anderes dasteht.
 10. **Arbeit mit Kater dauert ein Viertel länger.** Empfehlung: so lassen und im Spiel ansehen.
 11. **Wer Miete schuldet, geht nicht in die Kneipe,** auch wenn er Geld hat. Empfehlung: so lassen.
 12. **Duschen außer Haus zählt fünf Punkte weniger.** Empfehlung: so lassen.
+13. **Darf die erste Rate ein paar Tage offen bleiben,** wenn gleich nach dem Kauf viel kaputtgeht? Empfehlung: ja, solange sie am
+    nächsten Zahltag beglichen ist. Der Test prüft es so, die Bedingung ist weicher als vorher.
 
 ## Folgen
 
