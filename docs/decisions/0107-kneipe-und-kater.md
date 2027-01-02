@@ -89,8 +89,9 @@ Messwerte folgen, sobald alle Tests laufen.
 6. **Wie oft Bewohner was bestellen:** etwa 40 Bier, 30 Kaffee, 22 Limonade und 8 Bier mit Korn von 100. Empfehlung: so lassen.
 7. **Laufkundschaft 100 €.** Empfehlung: so lassen.
 8. **Lohn 190 € für drei Abende,** rund 9 € je Stunde wie im Kiosk. Empfehlung: so lassen.
-9. **Der Autopilot geht nicht in die Kneipe.** Er hält das Geld zusammen, sonst fehlten in schlechten Wochen ein paar
-   Euro für Miete und Raten. Empfehlung: so lassen; Ausgehen ist die Entscheidung des Spielers.
+9. **Der Autopilot geht nie in die Kneipe.** Er hält das Geld zusammen, sonst fehlten in schlechten Wochen ein paar
+   Euro für Miete und Raten. „Entscheidet wie ein Bewohner“ (Notiz 0058) hat damit eine dritte gewollte Ausnahme neben
+   Arbeitssuche und Pfandsammeln. Empfehlung: so lassen; Ausgehen ist die Entscheidung des Spielers.
 10. **Arbeit mit Kater dauert ein Viertel länger.** Empfehlung: so lassen und im Spiel ansehen.
 11. **Wer Miete schuldet, geht nicht in die Kneipe,** auch wenn er Geld hat. Empfehlung: so lassen.
 12. **Duschen außer Haus zählt fünf Punkte weniger.** Empfehlung: so lassen.
