@@ -13,7 +13,9 @@
 //!   cargo test --release -p city_headless --test zufriedenheit
 //! Die Tabellen in Notiz 0047 liefert `messung` (Aufruf dort).
 
-use city_content::{BandMetric, Expectation, Registry, ScenarioDef, content_checksum};
+use city_content::{
+    BandMetric, Expectation, ObjectOverride, Registry, ScenarioDef, content_checksum,
+};
 use city_core::{AgentId, HouseholdId, Money, SimTime};
 use city_headless::save::{Loaded, load, setup};
 use city_headless::{NavMode, Report, RunConfig, build_world, run};
@@ -490,8 +492,8 @@ fn event_jump_equals_full_run_from_notice_to_move_out() {
     assert_eq!(ended, [Some((at_eight(move_day), EndCause::TenantNotice))]);
 }
 
-/// Ohne gesetzte Mängel fällt niemand unter den Startwert, auch über drei
-/// Zahltage nicht.
+/// Ohne Mängel fällt niemand unter den Startwert, auch über drei Zahltage
+/// nicht. Haus C startet abgenutzt (Notiz 0106), deshalb ist hier alles darin neu.
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -501,6 +503,15 @@ fn standard_quarter_stays_at_or_above_the_start() {
     for seed in 1..=3 {
         let mut scenario = scenario("mini_7_tage.ron", seed);
         scenario.days = 28;
+        let content = Registry::load_dir(root().join("content")).unwrap();
+        let placed = content.district_layout("mini").unwrap().placed_objects();
+        for object in placed.iter().filter(|o| o.key.starts_with("c_flat_")) {
+            let new = ObjectOverride {
+                condition: object.condition.map(|_| 100),
+                ..ObjectOverride::default()
+            };
+            scenario.objects.insert(object.key.clone(), new);
+        }
         let (registry, config) = prepare(&scenario);
         let ctx = format!("Standard-Viertel, Seed {seed}");
         let report = run(&config, &registry).unwrap();

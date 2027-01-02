@@ -695,6 +695,9 @@ DistrictDef(
         BuildingDef(
             id: "house_c",
             name: "Haus C",
+            // Heruntergekommen: Heizungen, Herde, Hähne und Betten starten abgenutzt (`condition`,
+            // Notiz 0106). Festgelegt ist, dass es so ist (Peter, 2027-01-02), die Zahlen sind
+            // vorläufig. In der ersten Woche fällt keines unter seine Ausfallschwelle.
             address: "Ackerstraße 7",
             owner: "landlord_c",
             floors: 2,
@@ -739,10 +742,10 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
-                                PlacedObjectDef(id: "c_flat_1_radiator", object_type: "radiator"),
-                                PlacedObjectDef(id: "c_flat_1_stove", object_type: "stove"),
+                                PlacedObjectDef(id: "c_flat_1_radiator", object_type: "radiator", condition: Some(48)),
+                                PlacedObjectDef(id: "c_flat_1_stove", object_type: "stove", condition: Some(43)),
                                 PlacedObjectDef(id: "c_flat_1_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "c_flat_1_faucet", object_type: "kitchen_sink"),
+                                PlacedObjectDef(id: "c_flat_1_faucet", object_type: "kitchen_sink", condition: Some(52)),
                                 PlacedObjectDef(id: "c_flat_1_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "c_flat_1_tv", object_type: "tv"),
                             ],
@@ -755,9 +758,9 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 4,
                             objects: [
-                                PlacedObjectDef(id: "c_flat_1_bed_1", object_type: "bed"),
-                                PlacedObjectDef(id: "c_flat_1_bed_2", object_type: "bed"),
-                                PlacedObjectDef(id: "c_flat_1_bed_3", object_type: "bed"),
+                                PlacedObjectDef(id: "c_flat_1_bed_1", object_type: "bed", condition: Some(45)),
+                                PlacedObjectDef(id: "c_flat_1_bed_2", object_type: "bed", condition: Some(33)),
+                                PlacedObjectDef(id: "c_flat_1_bed_3", object_type: "bed", condition: Some(58)),
                             ],
                         ),
                         RoomDef(
@@ -788,10 +791,10 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
-                                PlacedObjectDef(id: "c_flat_2_radiator", object_type: "radiator"),
-                                PlacedObjectDef(id: "c_flat_2_stove", object_type: "stove"),
+                                PlacedObjectDef(id: "c_flat_2_radiator", object_type: "radiator", condition: Some(54)),
+                                PlacedObjectDef(id: "c_flat_2_stove", object_type: "stove", condition: Some(48)),
                                 PlacedObjectDef(id: "c_flat_2_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "c_flat_2_faucet", object_type: "kitchen_sink"),
+                                PlacedObjectDef(id: "c_flat_2_faucet", object_type: "kitchen_sink", condition: Some(47)),
                                 PlacedObjectDef(id: "c_flat_2_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "c_flat_2_tv", object_type: "crt_tv"),
                             ],
@@ -804,8 +807,8 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 4,
                             objects: [
-                                PlacedObjectDef(id: "c_flat_2_bed_1", object_type: "bed"),
-                                PlacedObjectDef(id: "c_flat_2_bed_2", object_type: "bed"),
+                                PlacedObjectDef(id: "c_flat_2_bed_1", object_type: "bed", condition: Some(38)),
+                                PlacedObjectDef(id: "c_flat_2_bed_2", object_type: "bed", condition: Some(52)),
                             ],
                         ),
                         RoomDef(
@@ -836,10 +839,10 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
-                                PlacedObjectDef(id: "c_flat_3_radiator", object_type: "radiator"),
-                                PlacedObjectDef(id: "c_flat_3_stove", object_type: "stove"),
+                                PlacedObjectDef(id: "c_flat_3_radiator", object_type: "radiator", condition: Some(45)),
+                                PlacedObjectDef(id: "c_flat_3_stove", object_type: "stove", condition: Some(38)),
                                 PlacedObjectDef(id: "c_flat_3_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "c_flat_3_faucet", object_type: "kitchen_sink"),
+                                PlacedObjectDef(id: "c_flat_3_faucet", object_type: "kitchen_sink", condition: Some(41)),
                             ],
                         ),
                         RoomDef(
@@ -851,7 +854,7 @@ DistrictDef(
                             capacity: 4,
                             // Pflichtobjekt Schlafplatz (Validator-Regel 4, Notiz 0020).
                             objects: [
-                                PlacedObjectDef(id: "c_flat_3_bed_1", object_type: "bed"),
+                                PlacedObjectDef(id: "c_flat_3_bed_1", object_type: "bed", condition: Some(30)),
                             ],
                         ),
                         RoomDef(

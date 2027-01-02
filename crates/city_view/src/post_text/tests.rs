@@ -340,7 +340,7 @@ fn jede_art_im_klartext() {
             },
             "Zu verkaufen: Haus C",
             "4000,00 €, sofort 1320,00 €,\ndann 100,00 € je Woche. Miete 336,00 €.\n\
-             Kaufen kannst du im Maklerbüro (Mo–Fr).",
+             Stark abgenutzt. Kauf im Maklerbüro, Mo–Fr.",
             Tone::Bright,
         ),
         (

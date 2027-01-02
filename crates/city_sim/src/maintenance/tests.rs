@@ -122,9 +122,9 @@ fn wear_rng_only_for_failing_types_with_owner_account() {
     let sim = mini(&reg);
     for key in [
         "a_flat_1_faucet",
-        "c_flat_1_radiator",
+        "b_flat_1_radiator",
         "b_flat_5_bed_1",
-        "c_flat_2_stove",
+        "b_flat_2_stove",
         "bakery_radiator",
     ] {
         let s = state(&sim, key);
@@ -155,14 +155,14 @@ fn start_state_from_scenario_reaches_object() {
     let mut reg = registry();
     let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
     scenario.objects.insert(
-        "c_flat_1_faucet".into(),
+        "b_flat_1_faucet".into(),
         ObjectOverride {
             condition: Some(34),
             broken: None,
         },
     );
     scenario.objects.insert(
-        "c_flat_1_radiator".into(),
+        "b_flat_1_radiator".into(),
         ObjectOverride {
             condition: None,
             broken: Some(true),
@@ -170,14 +170,14 @@ fn start_state_from_scenario_reaches_object() {
     );
     scenario.apply(&mut reg).unwrap();
     let sim = mini(&reg);
-    let faucet = state(&sim, "c_flat_1_faucet");
+    let faucet = state(&sim, "b_flat_1_faucet");
     assert_eq!(faucet.condition_milli, 34_000);
     assert_eq!(faucet.condition(), 34);
     assert!(!faucet.flag("broken"));
-    let radiator = state(&sim, "c_flat_1_radiator");
+    let radiator = state(&sim, "b_flat_1_radiator");
     assert_eq!(radiator.condition(), 100);
     assert!(radiator.flag("broken"));
-    assert!(!state(&sim, "c_flat_2_radiator").flag("broken"));
+    assert!(!state(&sim, "b_flat_2_radiator").flag("broken"));
 }
 
 /// `ObjectState::new` hält die Reihenfolge Typ, Start, Zufall ein;
