@@ -1,20 +1,22 @@
 # Gate M4: die 12 Kriterien „MVP-Mieter“
 
-Wortlaut der Kriterien: `docs/umsetzungsplan-mvp.md`, Abschnitt 1. Stand 2027-01-01, vor dem Spieltest.
+Wortlaut der Kriterien: `docs/umsetzungsplan-mvp.md`, Abschnitt 1. Stand 2027-01-02. Peter hat einzelne
+Punkte ausprobiert, der Spieltest über drei Tage steht aus.
 
 - **belegt:** Ein Test in der CI zeigt genau das Kriterium.
+- **abgenommen:** Der automatische Teil ist belegt, und Peter hat es von Hand ausprobiert.
 - **Test da, Abnahme offen:** Der automatische Teil ist belegt, ein Teil braucht Peter.
 - **offen:** Es fehlt ein Spieltest oder eine Messung.
 
 | Nr. | Kriterium, kurz | Stand | Was noch fehlt |
 | ---: | --- | --- | --- |
-| 1 | Neues Spiel in der Bruchbude, alles zu Fuß begehbar | Test da, Abnahme offen | Rundgang von Hand (#163) |
+| 1 | Neues Spiel in der Bruchbude, alles zu Fuß begehbar | **abgenommen** (Peter, 2027-01-01) | – |
 | 2 | Bewohner mit Beschriftung, Entscheidungen im Monitor | Test da, Abnahme offen | fünf Bewohner von Hand (#16, #176) |
 | 3 | Einkaufen mit Kasse, Ware genau einmal zurück | **belegt** | – |
-| 4 | Feste Stelle, Schicht aktiv oder im Autopilot | Test da, Abnahme offen | je eine Schicht von Hand und im Autopilot (#169) |
+| 4 | Feste Stelle, Schicht aktiv oder im Autopilot | **abgenommen** (Peter, 2027-01-01) | – |
 | 5 | Schlafen im Zeitraffer, Ende bei Ereignissen | **belegt** | – |
 | 6 | Testspieler, 14 Tage von eigener Arbeit, jede Miete | **belegt** | – |
-| 7 | Autopilot und NPC sammeln Pfand, Handprobe | Test da, Abnahme offen | Handprobe (#176, #177) |
+| 7 | Autopilot und NPC sammeln Pfand, Handprobe | **abgenommen** (Peter, 2027-01-01) | – |
 | 8 | Mahnung bis Notunterkunft, Tafel und Jobs führen zurück | **belegt** | – |
 | 9 | Kaputte Heizung: Kälte, Erkältung, langsame Reparatur | **belegt** | – |
 | 10 | Speichern und Laden mit gleichem Hash, Autosave | **belegt** | – |
@@ -38,8 +40,8 @@ unter `crates/city_headless/tests/` in den Jobs „Simulation“ und „Gates“
   Sperren und Öffnungszeiten.
 - `city_view`, `walk_tests`: `mini_rundgang` durch alle Orte, gehend und rennend, dazu `mini_alle_treppen` und
   `mini_alle_tueren`.
-- **Zeigt nicht:** wie es sich anfühlt, und ob ein Mensch an Stellen hängen bleibt, die der Weg des Tests
-  meidet.
+- **Von Hand:** Peter kommt überall durch, ohne hängen zu bleiben (Wohnung, Treppenhaus bis in den Keller, Straße,
+  Bäckerei, Kiosk).
 
 ### 2. Bewohner und Monitor
 
@@ -71,6 +73,8 @@ unter `crates/city_headless/tests/` in den Jobs „Simulation“ und „Gates“
 - `stelle.rs`, `acht_wochen_lohn`; `city_sim`, `player::job::tests`: Bewerbung, Schichten, Verwarnungen.
 - **Zeigt nicht:** den Weg mit Tasten von der Bewerbung bis zum Lohn in einem Stück. Die Schicht im Test
   beginnt mit fertiger Stelle.
+- **Von Hand:** Peter hat an der Kasse der Bäckerei bedient, Ablauf und Lohn passen. Die Schicht im Autopilot hat er
+  nicht eigens ausprobiert, sie belegt nur der Test.
 
 ### 5. Schlafen im Zeitraffer
 
@@ -96,7 +100,7 @@ unter `crates/city_headless/tests/` in den Jobs „Simulation“ und „Gates“
 - `pfand.rs`: der NPC-Sammler allein.
 - Von Hand, aber im Test: `spieler.rs`, `flaschen_mit_eingaben`; `city_view`, `carry::tests`:
   `aufheben_und_mit_vorschau_ablegen`, `tasche_mit_allen_griffen`, `einlegen_in_den_muelleimer`.
-- **Zeigt nicht:** die Handprobe. Das Kriterium verlangt sie ausdrücklich.
+- **Handprobe:** Aufheben, Tragen, Ablegen und Abgeben am Automaten klappen und fühlen sich direkt an (Peter).
 
 ### 8. Räumung und Rückweg
 

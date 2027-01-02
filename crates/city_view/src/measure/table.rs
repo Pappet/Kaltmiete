@@ -417,6 +417,65 @@ fn rhythm_table(rows: &[Row]) -> String {
     )
 }
 
+/// So viel darf das Lichtfeld je Bild kosten (Notiz 0101), in Millisekunden.
+const FIELD_BUDGET: f32 = 0.5;
+
+/// Mehrkosten des Lichtfelds je Gate-Szene. Leer, wenn es nicht gemessen wurde.
+fn field_table(rows: &[Row]) -> String {
+    let mut out = String::new();
+    let (mut open, mut over) = (false, false);
+    for pair in rows.windows(2) {
+        let [(plain, a), (field, b)] = pair else {
+            continue;
+        };
+        if plain.field || !field.field {
+            continue;
+        }
+        let valid = |r: &Result<SceneResult, Gap>| {
+            let r = r
+                .as_ref()
+                .ok()
+                .filter(|r| r.invalid.is_none() && !capped(r));
+            r.map(|r| r.stats)
+        };
+        let two = |x: f32| format!("{x:.2}").replace('.', ",");
+        let start = format!("| {} | {} |", plain.title, scale_text(plain.scale));
+        let (Some(a), Some(b)) = (valid(a), valid(b)) else {
+            open = true;
+            out.push_str(&format!("{start} – | – | – | – |\n"));
+            continue;
+        };
+        let (before, after) = (1_000.0 / a.mean_fps, 1_000.0 / b.mean_fps);
+        over |= after - before > FIELD_BUDGET || b.low1_fps < TARGET_FPS;
+        let sign = if after < before { "−" } else { "+" };
+        out.push_str(&format!(
+            "{start} {} ms | {} ms | {sign}{} ms | {} ({}) |\n",
+            two(before),
+            two(after),
+            two((after - before).abs()),
+            floor1(b.low1_fps),
+            floor1(a.low1_fps),
+        ));
+    }
+    if out.is_empty() {
+        return out;
+    }
+    let verdict = match (over, open) {
+        (true, _) => "nein",
+        (false, true) => "offen, nicht jedes Paar ist gültig gemessen",
+        (false, false) => "ja",
+    };
+    format!(
+        "\n| Lichtfeld | Tempo | Bild ohne | Bild mit | Mehrkosten | 1-%-Tief mit (ohne) |\n\
+         | --- | --- | ---: | ---: | ---: | ---: |\n{out}\n\
+         **Mehrkosten höchstens {} ms und 1-%-Tief mindestens {TARGET_FPS:.0} FPS: {verdict}.**\n\n\
+         Messprobe zu Notiz 0101. Bild: mittlere Zeit je Bild. Das Feld kommt zur heutigen \
+         Lichttextur dazu und ersetzt sie noch nicht, die Zahl ist also eher zu hoch. Figuren \
+         lesen es noch nicht.\n",
+        ms(FIELD_BUDGET)
+    )
+}
+
 /// Was je Szene gezeichnet wird, nach Gruppen. Leer ohne Ergebnis.
 fn drawn_table(rows: &[Row]) -> String {
     let mut out = String::new();
@@ -530,6 +589,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          Simulation, Mittel / höchster Wert. LOD 0: Bewohner auf echten Wegen, im Mittel. \
          Verworfen: nach Hängern ausgelassene Ticks.\n",
     );
+    out.push_str(&field_table(rows));
     out.push_str(&slow_table(rows));
     out.push_str(&rhythm_table(rows));
     out.push_str(&drawn_table(rows));
